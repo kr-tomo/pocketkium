@@ -1,0 +1,16 @@
+{
+  "name": "포켓키움 PoketKium",
+  "short_name": "포켓키움",
+  "description": "손안의 작은 친구를 키우는 파스텔 픽셀 다마고치",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FDF6E9",
+  "theme_color": "#FDF6E9",
+  "lang": "ko",
+  "icons": [
+    { "src": "./assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
