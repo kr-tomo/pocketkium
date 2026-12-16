@@ -1,0 +1,193 @@
+{
+ "frames": {
+  "icon_0": {
+   "frame": {
+    "x": 0,
+    "y": 0,
+    "w": 65,
+    "h": 59
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 65,
+    "h": 59
+   },
+   "sourceSize": {
+    "w": 65,
+    "h": 59
+   }
+  },
+  "icon_1": {
+   "frame": {
+    "x": 67,
+    "y": 0,
+    "w": 60,
+    "h": 66
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 60,
+    "h": 66
+   },
+   "sourceSize": {
+    "w": 60,
+    "h": 66
+   }
+  },
+  "icon_2": {
+   "frame": {
+    "x": 129,
+    "y": 0,
+    "w": 66,
+    "h": 65
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 66,
+    "h": 65
+   },
+   "sourceSize": {
+    "w": 66,
+    "h": 65
+   }
+  },
+  "icon_3": {
+   "frame": {
+    "x": 197,
+    "y": 0,
+    "w": 57,
+    "h": 69
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 57,
+    "h": 69
+   },
+   "sourceSize": {
+    "w": 57,
+    "h": 69
+   }
+  },
+  "icon_4": {
+   "frame": {
+    "x": 256,
+    "y": 0,
+    "w": 66,
+    "h": 72
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 66,
+    "h": 72
+   },
+   "sourceSize": {
+    "w": 66,
+    "h": 72
+   }
+  },
+  "icon_5": {
+   "frame": {
+    "x": 324,
+    "y": 0,
+    "w": 42,
+    "h": 71
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 42,
+    "h": 71
+   },
+   "sourceSize": {
+    "w": 42,
+    "h": 71
+   }
+  },
+  "icon_6": {
+   "frame": {
+    "x": 368,
+    "y": 0,
+    "w": 66,
+    "h": 57
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 66,
+    "h": 57
+   },
+   "sourceSize": {
+    "w": 66,
+    "h": 57
+   }
+  },
+  "icon_7": {
+   "frame": {
+    "x": 436,
+    "y": 0,
+    "w": 44,
+    "h": 66
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 44,
+    "h": 66
+   },
+   "sourceSize": {
+    "w": 44,
+    "h": 66
+   }
+  },
+  "icon_8": {
+   "frame": {
+    "x": 482,
+    "y": 0,
+    "w": 66,
+    "h": 63
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 66,
+    "h": 63
+   },
+   "sourceSize": {
+    "w": 66,
+    "h": 63
+   }
+  }
+ },
+ "meta": {
+  "app": "poketkium build_assets",
+  "size": {
+   "w": 548,
+   "h": 72
+  },
+  "scale": "0.2927",
+  "image": "items_ui.png"
+ }
+}

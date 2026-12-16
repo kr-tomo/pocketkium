@@ -1,14 +1,22 @@
 import Phaser from '../../vendor/phaser-4.2.1.esm.min.js';
 import { PALETTE, CSS } from '../data/palette.js';
 import { SPECIES, THEMES, DEX_ORDER } from '../data/species.js';
-import { createState, loadState, saveState, clearState, loadDex, mergeDex } from '../state.js';
+import { createState, loadState, saveState, clearState, loadDex, mergeDex, loadFamily } from '../state.js';
+import { displayName, GRADES } from '../rules/legacy.js';
+import { STAGE_NAME } from '../rules/evolution.js';
+import { openThemePicker, startNextGeneration } from '../ui/nextgen.js';
 import { now } from '../clock.js';
+import { phaseAt } from '../rules/daycycle.js';
 import { W, H } from '../layout.js';
 import { setupCamera, text, panel, button, dim, formatAge, fitInto } from '../ui/widgets.js';
 
 export class ThemeSelectScene extends Phaser.Scene {
   constructor() {
     super('ThemeSelect');
+  }
+
+  init(data) {
+    this.wantNextGen = Boolean(data && data.nextGen);
   }
 
   create() {
@@ -21,9 +29,53 @@ export class ThemeSelectScene extends Phaser.Scene {
     const save = loadState();
     if (save) {
       this.buildContinue(save);
+      if (this.wantNextGen && save.endingDone) this.time.delayedCall(100, () => this.nextGen(save));
     } else {
       this.buildThemeCards(130, '함께 지낼 친구를 골라 주세요');
     }
+    if (loadFamily().length) {
+      button(this, 70, H - 40, 110, 44, { label: '가족 앨범', fill: PALETTE.mint, labelSize: 13, onTap: () => this.openFamily() });
+    }
+  }
+
+  nextGen(save) {
+    openThemePicker(this, save, (themeId) => {
+      startNextGeneration(save, themeId);
+      this.scene.start('Game');
+    });
+  }
+
+  /** 가족 앨범: 다음 세대로 넘어간 친구들 */
+  openFamily() {
+    const fam = loadFamily();
+    const items = [];
+    const close = () => items.forEach((o) => o.destroy());
+    items.push(dim(this, 0.6, close));
+    items.push(panel(this, 18, 80, W - 36, 640, PALETTE.cream).setDepth(501));
+    items.push(text(this, W / 2, 112, `가족 앨범 · ${fam.length}세대`, 20, CSS.plum, { fontStyle: 'bold' }).setDepth(502));
+    fam.slice(-6).reverse().forEach((f, i) => {
+      const y = 150 + i * 92;
+      const g = this.add.graphics().setDepth(502);
+      g.fillStyle(PALETTE.white, 1).fillRoundedRect(32, y, W - 64, 84, 12);
+      g.lineStyle(2, PALETTE.plum, 0.7).strokeRoundedRect(32, y, W - 64, 84, 12);
+      items.push(g);
+      const theme = THEMES[f.theme];
+      const sp = SPECIES[f.speciesId];
+      if (sp) {
+        const img = this.add.image(76, y + 76, theme.atlas, sp.scaleRef).setOrigin(0.5, 1).setDepth(503);
+        fitInto(img, 70, 70);
+        items.push(img);
+      }
+      const d0 = new Date(f.from);
+      const d1 = new Date(f.to);
+      items.push(
+        text(this, 124, y + 22, `${f.generation}세대 · ${f.name}`, 14, CSS.plum, { fontStyle: 'bold', align: 'left' }).setOrigin(0, 0.5).setDepth(503),
+        text(this, 124, y + 44, `${GRADES[f.grade] ? GRADES[f.grade].name : ''} · ${theme.name}`, 12, CSS.plum, { align: 'left' }).setOrigin(0, 0.5).setDepth(503),
+        text(this, 124, y + 64, `${d0.getMonth() + 1}/${d0.getDate()} ~ ${d1.getMonth() + 1}/${d1.getDate()}`, 11, CSS.plum, { align: 'left' }).setOrigin(0, 0.5).setAlpha(0.6).setDepth(503),
+      );
+    });
+    if (fam.length > 6) items.push(text(this, W / 2, 712 - 26, `최근 6세대만 보여요`, 11, CSS.plum).setAlpha(0.6).setDepth(503));
+    items.push(button(this, W / 2, 760, 160, 48, { label: '닫기', fill: PALETTE.cream, labelSize: 15, onTap: close }).setDepth(503));
   }
 
   /** 오른쪽 위 도움말 사전 아이콘 */
@@ -61,11 +113,13 @@ export class ThemeSelectScene extends Phaser.Scene {
     panel(this, 24, y, W - 48, 250, PALETTE.white);
     text(this, W / 2, y + 26, '이어하기', 18, CSS.plum, { fontStyle: 'bold' });
     const bg = this.add.image(W / 2, y + 125, theme.bg).setDisplaySize(W - 60, 150);
-    bg.setCrop(0, 380, 896, 520);
+    cropBand(bg, 380 / 1200, 520 / 1200);
     const pet = this.add.sprite(W / 2, y + 190, theme.atlas, sp.scaleRef).setOrigin(0.5, 1);
     fitInto(pet, 140, 120);
     pet.play(`${save.speciesId}:idle`);
-    text(this, W / 2, y + 222, `${sp.name} · ${theme.name} · ${formatAge(now() - save.createdAt)}째`, 13, CSS.plum);
+    const sleeping = save.stage !== 'egg' && phaseAt(now(), save.schedule) === 'night';
+    const gen = (save.generation || 1) > 1 ? `${save.generation}세대 · ` : '';
+    text(this, W / 2, y + 222, `${gen}${displayName(save, sp.name)} · ${STAGE_NAME[save.stage]} · ${formatAge(now() - save.createdAt)}째${sleeping ? ' · 쿨쿨' : ''}`, 13, CSS.plum);
 
     button(this, W / 2, y + 300, 220, 56, {
       label: '계속 키우기',
@@ -73,6 +127,9 @@ export class ThemeSelectScene extends Phaser.Scene {
       labelSize: 17,
       onTap: () => this.scene.start('Game'),
     });
+    if (save.endingDone) {
+      button(this, W / 2, y + 444, 220, 52, { label: '다음 세대 맞이하기', fill: PALETTE.lemon, labelSize: 15, onTap: () => this.nextGen(save) });
+    }
     button(this, W / 2, y + 372, 180, 48, {
       label: '새로 시작',
       fill: PALETTE.creamDark,
@@ -130,7 +187,7 @@ export class ThemeSelectScene extends Phaser.Scene {
     g.strokeRoundedRect(-w / 2, -h / 2, w, h, 18);
     c.add(g);
     const bg = this.add.image(0, -h / 2 + 90, theme.bg).setDisplaySize(w - 16, 160);
-    bg.setCrop(0, 330, 896, 620);
+    cropBand(bg, 330 / 1200, 620 / 1200);
     c.add(bg);
     const pet = this.add.sprite(-60, -h / 2 + 160, theme.atlas, baby.scaleRef).setOrigin(0.5, 1);
     fitInto(pet, 110, 100);
@@ -161,4 +218,9 @@ export class ThemeSelectScene extends Phaser.Scene {
     const total = DEX_ORDER.room.length + DEX_ORDER.field.length;
     text(this, W / 2, y, `도감 ${dex.size} / ${total}`, 13, CSS.plum).setAlpha(0.6);
   }
+}
+
+/** 배경 텍스처의 가로 띠만 보이게 자른다. 해상도 세트마다 텍스처 크기가 달라 비율로 받는다. */
+function cropBand(img, top, height) {
+  img.setCrop(0, Math.round(img.frame.height * top), img.frame.width, Math.round(img.frame.height * height));
 }

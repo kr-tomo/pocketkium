@@ -4,10 +4,21 @@ import { SPECIES, THEMES, DEX_ORDER, ICONS, BRANCH_HINT } from '../data/species.
 import { CONFIG } from '../rules/config.js';
 import { simulate } from '../rules/timeSimulation.js';
 import * as care from '../rules/careActions.js';
-import { loadState, saveState, loadDex, mergeDex } from '../state.js';
+import { MINIGAMES, GAME_BY_ID, isUnlocked, unlockText, energyCost } from '../rules/minigames.js';
+import { DECOR_BY_ID, decorAt, decorFactor, buyDecor, removeDecor, effectLines } from '../rules/decor.js';
+import { openShop } from '../ui/shop.js';
+import { josa, josaRo } from '../rules/josa.js';
+import { PHASE_NAME, formatMinute, sleepMinutes, scheduleProblem, phaseAt, currentTimeZone } from '../rules/daycycle.js';
+import { loadState, saveState, loadDex, mergeDex, loadFamily } from '../state.js';
+import { STAGE_NAME, PERSONALITY_NAME, stageProgress } from '../rules/evolution.js';
+import { bondLevel } from '../rules/bond.js';
+import { ensureDay, MISSION_BY_ID } from '../rules/daily.js';
+import { activeEvents, handleEvent, WEATHER_NAME } from '../rules/events.js';
+import { displayName } from '../rules/legacy.js';
+import { slotsOpen } from '../rules/decor.js';
 import { now } from '../clock.js';
 import { W, H, SCENE_H } from '../layout.js';
-import { setupCamera, text, panel, button, bar, toast, dim, fitInto, formatAge } from '../ui/widgets.js';
+import { setupCamera, text, panel, button, bar, toast, dim, fitInto, formatAge, notify } from '../ui/widgets.js';
 
 const PANEL_Y = SCENE_H; // 522
 const PANEL_H = 90;
@@ -19,7 +30,9 @@ export class GameScene extends Phaser.Scene {
   }
 
   init(data) {
-    this.pendingMinigame = data && typeof data.minigameScore === 'number' ? data.minigameScore : null;
+    this.pendingMinigame = data && data.minigame ? data.minigame : null;
+    // scene.restart() 는 마지막 data 를 다시 넘기므로, 놀이 결과가 두 번 반영되지 않게 비운다
+    if (this.sys.settings.data) this.sys.settings.data = {};
   }
 
   create() {
@@ -34,7 +47,12 @@ export class GameScene extends Phaser.Scene {
     this.overlayOpen = false;
 
     // 자리 비운 동안의 경과 반영
+    ensureDay(this.state, now());
     const events = simulate(this.state, now());
+    // 기기 시간대가 바뀌었으면 알려 준다 (계산은 항상 지금 기기의 로컬 시각 기준)
+    const tz = currentTimeZone();
+    const tzChanged = tz && this.state.timeZone && tz !== this.state.timeZone;
+    if (tz) this.state.timeZone = tz;
 
     this.buildScene();
     this.buildStatPanel();
@@ -44,17 +62,31 @@ export class GameScene extends Phaser.Scene {
     this.refreshPet();
     this.refreshHud();
 
-    if (this.pendingMinigame !== null) {
-      const r = care.applyMinigameResult(this.state, this.pendingMinigame);
-      this.state.stats.bestScore = Math.max(this.state.stats.bestScore || 0, this.pendingMinigame);
-      this.time.delayedCall(200, () => toast(this, `놀이 끝! ${r.message}`));
+    if (this.pendingMinigame) {
+      const { id, result } = this.pendingMinigame;
+      const r = care.applyMinigameResult(this.state, id, result, now());
+      this.time.delayedCall(200, () => {
+        notify(this, `${GAME_BY_ID[id].name} 끝! ${r.message}`, 2400);
+        this.handleEvents(r.events || [], false);
+      });
       this.pendingMinigame = null;
       this.refreshHud();
-    } else if (events.elapsedMin >= 2) {
+    } else if (tzChanged) {
+      this.time.delayedCall(300, () => toast(this, `시간대가 ${tz}(으)로 바뀌었어요. 하루 일과도 이 시간대를 따라요`, 470, 3200));
+    } else if (events.elapsedMin >= 2 || events.some((e) => e.type === 'clockBack')) {
       this.time.delayedCall(300, () => this.reportAbsence(events));
     }
     this.handleEvents(events, true);
     this.save();
+    // 엔딩이 열렸으면 엔딩 화면으로
+    if (this.state.ending && !this.state.ending.seen && !this.state.endingDone) {
+      this.time.delayedCall(events.some((e) => e.type === 'ending') ? 1500 : 400, () => {
+        this.save();
+        this.scene.start('Ending');
+      });
+    }
+    // 친밀도가 높으면 가끔 특별 동작
+    this.time.addEvent({ delay: 22000, loop: true, callback: () => this.maybePose() });
 
     // 주기 작업
     this.time.addEvent({ delay: 1000, loop: true, callback: () => this.tickRealtime() });
@@ -79,16 +111,36 @@ export class GameScene extends Phaser.Scene {
     this.bg.setInteractive();
 
     const p = this.theme.petPos;
-    this.petShadow = this.add.ellipse(p.x, p.y + 4, 90, 18, PALETTE.plum, 0.18);
-    this.pet = this.add.sprite(p.x, p.y, this.theme.atlas, SPECIES[this.state.speciesId].scaleRef).setOrigin(0.5, 1);
+    // 꾸미기 아이템은 펫보다 뒤(위쪽 자리) 또는 앞(아래쪽 자리)에 놓인다
+    this.decorSprites = [];
+    this.decorKey = '';
+    this.petShadow = this.add.ellipse(p.x, p.y + 4, 90, 18, PALETTE.plum, 0.18).setDepth(2);
+    this.pet = this.add.sprite(p.x, p.y, this.theme.atlas, SPECIES[this.state.speciesId].scaleRef).setOrigin(0.5, 1).setDepth(3);
     this.pet.setInteractive({ useHandCursor: true });
     this.pet.on('pointerup', () => this.pokePet());
     this.petZzz = text(this, p.x + 50, p.y - 150, 'z z Z', 20, CSS.cream, { fontStyle: 'bold' }).setVisible(false).setDepth(20);
     this.petSick = this.add.image(p.x + 46, p.y - 120, 'items_ui', ICONS.medicine).setVisible(false).setDepth(20);
     fitInto(this.petSick, 26, 26);
 
-    // 야간 오버레이 (장면 영역만)
+    // 야간 오버레이 (장면 영역만) + 밤하늘 장식
     this.night = this.add.rectangle(0, 0, W, SCENE_H, PALETTE.indigo, 0.55).setOrigin(0).setDepth(10).setVisible(false);
+    this.nightDecor = this.add.container(0, 0).setDepth(11).setVisible(false);
+    // 초승달: 큰 원에서 작은 원을 뺀 모양을 다각형으로 그린다
+    const moon = this.add.graphics();
+    // Graphics 는 오목한 다각형을 부채꼴로 채우므로 earcut 으로 삼각형을 나눠 그린다
+    const pts = crescentPoints(W - 70, 110, 22, W - 58, 101, 20);
+    const tri = Phaser.Geom.Polygon.Earcut(pts.flatMap((p) => [p.x, p.y]));
+    moon.fillStyle(PALETTE.lemon, 1);
+    for (let k = 0; k < tri.length; k += 3) {
+      const [a, b, c] = [pts[tri[k]], pts[tri[k + 1]], pts[tri[k + 2]]];
+      moon.fillTriangle(a.x, a.y, b.x, b.y, c.x, c.y);
+    }
+    this.nightDecor.add(moon);
+    [[60, 120], [120, 90], [200, 140], [260, 80], [90, 200], [300, 190]].forEach(([x, y], i) => {
+      const st = this.add.image(x, y, 'star').setDisplaySize(14, 14).setAlpha(0.8);
+      this.tweens.add({ targets: st, alpha: 0.25, duration: 900 + i * 170, yoyo: true, repeat: -1 });
+      this.nightDecor.add(st);
+    });
 
     // 상단 정보
     this.nameText = text(this, 14, 16, '', 15, CSS.plum, { fontStyle: 'bold', backgroundColor: 'rgba(253,246,233,0.85)', padding: { x: 8, y: 4 } })
@@ -97,7 +149,28 @@ export class GameScene extends Phaser.Scene {
     this.ageText = text(this, 14, 42, '', 12, CSS.plum, { backgroundColor: 'rgba(253,246,233,0.85)', padding: { x: 8, y: 3 } })
       .setOrigin(0, 0.5)
       .setDepth(30);
+    this.phaseText = text(this, 14, 68, '', 12, CSS.plum, { backgroundColor: 'rgba(253,246,233,0.85)', padding: { x: 8, y: 3 } })
+      .setOrigin(0, 0.5)
+      .setDepth(30);
+    // 친밀도 하트 5칸
+    this.hearts = [];
+    for (let i = 0; i < 5; i++) {
+      const h = this.add.image(22 + i * 17, 92, 'growth_ui', 'heart_empty').setDepth(30);
+      fitInto(h, 15, 15);
+      this.hearts.push(h);
+    }
+    this.bondText = text(this, 108, 92, '', 11, CSS.plum, { fontStyle: 'bold', backgroundColor: 'rgba(253,246,233,0.85)', padding: { x: 4, y: 1 } })
+      .setOrigin(0, 0.5)
+      .setDepth(30);
+    this.badge = this.add.image(0, 16, 'growth_ui', 'badge').setDepth(31).setVisible(false);
+    fitInto(this.badge, 22, 22);
     this.homeBtn = button(this, W - 34, 26, 48, 36, { label: '홈', fill: PALETTE.cream, labelSize: 13, onTap: () => this.goHome() }).setDepth(30);
+    this.dailyBtn = button(this, W - 206, 26, 52, 36, { label: '과제', fill: PALETTE.mint, labelSize: 13, onTap: () => this.openDaily() }).setDepth(30);
+    // 깜짝 이벤트 표시물
+    this.eventSprites = [];
+    this.eventKey = '';
+    this.settingsBtn = button(this, W - 90, 26, 52, 36, { label: '설정', fill: PALETTE.cream, labelSize: 13, onTap: () => this.openSettings() }).setDepth(30);
+    this.shopBtn = button(this, W - 148, 26, 52, 36, { label: '상점', fill: PALETTE.lemon, labelSize: 13, onTap: () => this.openShop() }).setDepth(30);
   }
 
   buildStatPanel() {
@@ -125,8 +198,15 @@ export class GameScene extends Phaser.Scene {
       health: mk(1, 1, ICONS.medicine, PALETTE.mint),
     };
     Object.values(this.bars).forEach((b) => b.set(0));
-    this.add.image(286, PANEL_Y + 30, 'coin').setDepth(41).setScale(0.75);
+    this.add.image(286, PANEL_Y + 30, 'coin').setDepth(41).setDisplaySize(24, 24);
     this.coinText = text(this, 302, PANEL_Y + 30, '0', 15, CSS.plum, { fontStyle: 'bold' }).setOrigin(0, 0.5).setDepth(41);
+    // 코인 숫자를 눌러도 상점이 열린다
+    this.add
+      .rectangle(268, PANEL_Y + 12, 104, 36, PALETTE.white, 0.001)
+      .setOrigin(0)
+      .setDepth(42)
+      .setInteractive({ useHandCursor: true })
+      .on('pointerup', () => this.openShop());
     this.poopText = text(this, 286, PANEL_Y + 64, '', 12, CSS.plum).setOrigin(0, 0.5).setDepth(41);
     this.poopIcon = this.add.image(276, PANEL_Y + 64, 'items_ui', ICONS.poop).setDepth(41);
     fitInto(this.poopIcon, 20, 20);
@@ -139,7 +219,7 @@ export class GameScene extends Phaser.Scene {
     const ys = [DOCK_Y + 12 + bh / 2, DOCK_Y + 120 + bh / 2];
     const defs = [
       { key: 'feed', icon: ICONS.meal, label: '식사', fill: PALETTE.cream, onTap: () => this.openFeedMenu() },
-      { key: 'play', icon: ICONS.play, label: '놀기', fill: PALETTE.cream, onTap: () => this.startMinigame() },
+      { key: 'play', icon: ICONS.play, label: '놀기', fill: PALETTE.cream, onTap: () => this.openPlayMenu() },
       { key: 'light', icon: ICONS.light, label: '조명', fill: PALETTE.lemon, onTap: () => this.doAction(care.toggleLight) },
       { key: 'clean', icon: ICONS.clean, label: '청소', fill: PALETTE.mint, onTap: () => this.doClean() },
       { key: 'medicine', icon: ICONS.medicine, label: '치료', fill: PALETTE.cream, onTap: () => this.doMedicine() },
@@ -169,19 +249,35 @@ export class GameScene extends Phaser.Scene {
     this.coinText.setText(String(s.coins));
     this.poopText.setText(`${s.poopCount} / ${CONFIG.POOP_MAX}`);
     const sp = SPECIES[s.speciesId];
-    this.nameText.setText(`${sp.name}${s.isSick ? ' · 아픔' : ''}`);
-    const stageName = { egg: '알', baby: '아기', adult: '성체' }[s.stage];
-    this.ageText.setText(`${stageName} · ${formatAge(now() - s.createdAt)}째 · 케어미스 ${s.careMistakes}`);
+    this.nameText.setText(`${displayName(s, sp.name)}${s.isSick ? ' · 아픔' : ''}`);
+    this.nameText.setScale(Math.min(1, 128 / Math.max(1, this.nameText.width)));
+    this.badge.setVisible(Boolean(s.endingDone));
+    this.badge.setX(14 + this.nameText.displayWidth + 12);
+    const gen = (s.generation || 1) > 1 ? `${s.generation}세대 · ` : '';
+    this.ageText.setText(`${gen}${STAGE_NAME[s.stage]} · ${formatAge(now() - s.createdAt)}째 · 케어미스 ${s.careMistakes}`);
+    this.ageText.setScale(Math.min(1, 136 / Math.max(1, this.ageText.width)));
+    const lv = bondLevel(s);
+    this.hearts.forEach((h, i) => h.setFrame(i < lv ? 'heart_full' : 'heart_empty') && fitInto(h, 15, 15));
+    this.bondText.setText(`Lv${lv}`);
+    this.renderEvents();
+    const isNight = s.phase === 'night';
     this.night.setVisible(!s.isLightOn);
+    this.night.setAlpha(isNight ? 1 : 0.75);
+    this.nightDecor.setVisible(isNight);
     this.petZzz.setVisible(!s.isLightOn && s.stage !== 'egg');
     this.petSick.setVisible(s.isSick && s.isLightOn);
-    this.dock.light.setLabel(s.isLightOn ? '조명 끄기' : '조명 켜기');
+    if (isNight) this.dock.light.setLabel(s.isLightOn ? '재우기' : '깨우기');
+    else this.dock.light.setLabel(s.isLightOn ? '조명 끄기' : '조명 켜기');
+    const sch = s.schedule;
+    const phaseIcon = { day: '☀', evening: '☁', night: '☾', morning: '☼' }[s.phase] || '';
+    this.phaseText.setText(`${phaseIcon} ${PHASE_NAME[s.phase] || ''} · 취침 ${formatMinute(sch.bed)} · 기상 ${formatMinute(sch.wake)}`);
     this.dock.medicine.setEnabled(s.isSick || s.health < 70);
     this.dock.clean.setEnabled(s.poopCount > 0);
     const canPlay = care.canPlay(s).ok;
     this.dock.play.setEnabled(canPlay);
     this.dock.feed.setEnabled(s.stage !== 'egg');
     if (this.state.poopCount !== this.poopSprites.length) this.syncPoops();
+    this.renderDecor();
   }
 
   /** 상태에 맞는 기본 애니메이션으로 되돌린다 (액션 중이면 건너뜀) */
@@ -198,6 +294,19 @@ export class GameScene extends Phaser.Scene {
     this.eggWobble(s.stage === 'egg');
     this.petShadow.setSize(Math.min(120, sp.height * 0.7), 18);
     this.petShadow.setVisible(anim !== 'sleep');
+  }
+
+  /** 친밀도가 높으면 가끔 특별 동작 (책 읽기·신나는 춤) */
+  maybePose() {
+    const s = this.state;
+    if (!s || this.busy || this.overlayOpen || !s.isLightOn || s.isSick || s.stage === 'egg') return;
+    if (bondLevel(s) < CONFIG.BOND_POSE_LEVEL || !this.anims.exists(`${s.speciesId}:pose`)) return;
+    this.busy = true;
+    this.pet.play(`${s.speciesId}:pose`);
+    this.time.delayedCall(4500, () => {
+      this.busy = false;
+      this.refreshPet();
+    });
   }
 
   eggWobble(on) {
@@ -219,10 +328,22 @@ export class GameScene extends Phaser.Scene {
     return k;
   }
 
-  /** 일회성 애니메이션 후 기본 상태로 복귀 */
+  /**
+   * 일회성 애니메이션 후 기본 상태로 복귀.
+   * 종에 그 동작 프레임이 없으면(테마 1 의 점프·먹기) 움직임으로 대신 보여 준다.
+   */
   oneShot(anim, ms) {
     this.busy = true;
-    this.playAnim(anim);
+    const hasFrames = this.anims.exists(`${this.state.speciesId}:${anim}`);
+    if (hasFrames) this.playAnim(anim);
+    const baseY = this.theme.petPos.y;
+    if (anim === 'jump') {
+      this.tweens.add({ targets: this.pet, y: baseY - 24, duration: 200, yoyo: true, ease: 'Quad.easeOut', onComplete: () => this.pet.setY(baseY) });
+    } else if (anim === 'eat' && !hasFrames) {
+      const sy = this.pet.scaleY;
+      const reps = Math.max(1, Math.floor(ms / 260) - 1);
+      this.tweens.add({ targets: this.pet, scaleY: sy * 0.88, duration: 120, yoyo: true, repeat: reps, onComplete: () => this.pet.setScale(this.pet.scaleX, sy) });
+    }
     this.time.delayedCall(ms, () => {
       this.busy = false;
       this.refreshPet();
@@ -234,11 +355,7 @@ export class GameScene extends Phaser.Scene {
     while (this.poopSprites.length > s.poopCount) this.poopSprites.pop().destroy();
     while (this.poopSprites.length < s.poopCount) {
       const i = this.poopSprites.length;
-      const [x0, x1] = this.theme.floorX;
-      const [y0, y1] = this.theme.floorY;
-      // 펫 주변을 피해 결정적으로 배치
-      const x = x0 + ((i * 97 + 31) % (x1 - x0));
-      const y = y0 + ((i * 61 + 17) % (y1 - y0));
+      const { x, y } = this.poopSpot(i);
       const p = this.add.image(x, y, 'items_ui', ICONS.poop).setOrigin(0.5, 1).setDepth(5);
       fitInto(p, 40, 40);
       p.setInteractive({ useHandCursor: true });
@@ -255,6 +372,38 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /**
+   * i 번째 응가 자리. 바닥의 후보 칸 중 펫·꾸미기 아이템·앞선 응가와 겹치지 않는 곳을
+   * 정해진 순서로 고른다 (다시 그려도 같은 자리에 나온다).
+   */
+  poopSpot(i) {
+    const [x0, x1] = this.theme.floorX;
+    const [y0, y1] = this.theme.floorY;
+    const pet = this.theme.petPos;
+    const blocked = (x, y) => {
+      if (Math.abs(x - pet.x) < 70 && y > pet.y - 150 && y < pet.y + 30) return true;
+      for (const p of this.state.decor || []) {
+        const sl = this.theme.decorSlots[p.slot];
+        if (Math.abs(x - sl.x) < sl.size / 2 + 18 && y > sl.y - sl.size - 8 && y < sl.y + 28) return true;
+      }
+      return this.poopSprites.some((o) => Math.abs(o.x - x) < 44 && Math.abs(o.y - y) < 34);
+    };
+    const cands = [];
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 7; col++) {
+        const x = x0 + ((col * 3 + row * 2) % 7) * ((x1 - x0) / 6);
+        const y = y0 + row * ((y1 - y0) / 3);
+        cands.push({ x, y });
+      }
+    }
+    // 섞인 순서로 훑어서 비어 있는 첫 칸
+    for (let k = 0; k < cands.length; k++) {
+      const c = cands[(i * 11 + k * 5) % cands.length];
+      if (!blocked(c.x, c.y)) return c;
+    }
+    return cands[i % cands.length];
+  }
+
   puff(x, y) {
     const t = text(this, x, y, '✦', 22, CSS.plum).setDepth(25);
     this.tweens.add({ targets: t, y: y - 30, alpha: 0, scale: 1.6, duration: 450, onComplete: () => t.destroy() });
@@ -264,7 +413,8 @@ export class GameScene extends Phaser.Scene {
   doAction(fn, anim = null, ms = 0) {
     if (this.overlayOpen) return;
     const r = fn(this.state);
-    toast(this, r.message);
+    notify(this, r.message);
+    this.handleEvents(r.events || [], false);
     if (r.ok && anim) this.oneShot(anim, ms);
     this.refreshHud();
     this.refreshPet();
@@ -319,18 +469,465 @@ export class GameScene extends Phaser.Scene {
     }
     if (!this.state.isLightOn) return;
     this.oneShot('jump', 800);
-    this.tweens.add({ targets: this.pet, y: this.pet.y - 24, duration: 200, yoyo: true, ease: 'Quad.easeOut' });
+    const r = care.pokePet(this.state);
+    this.handleEvents(r.events || [], false);
   }
 
-  startMinigame() {
+  // ------------------------------------------------------------------ 놀이 선택
+  openPlayMenu() {
     if (this.overlayOpen) return;
-    const r = care.canPlay(this.state);
-    if (!r.ok) {
-      toast(this, r.message);
+    const base = care.canPlay(this.state);
+    if (!base.ok) {
+      toast(this, base.message);
       return;
     }
-    this.save();
-    this.scene.start('MiniGame', { theme: this.state.theme });
+    this.overlayOpen = true;
+    const items = [];
+    const close = () => {
+      items.forEach((i) => i.destroy());
+      this.overlayOpen = false;
+    };
+    items.push(dim(this, 0.55, close));
+    const top = 120;
+    items.push(panel(this, 16, top, W - 32, 520, PALETTE.cream).setDepth(501));
+    items.push(text(this, W / 2, top + 30, '어떤 놀이를 할까요?', 18, CSS.plum, { fontStyle: 'bold' }).setDepth(502));
+    items.push(text(this, W / 2, top + 54, `에너지 ${Math.round(this.state.energy)} · 같은 놀이를 1시간 안에 또 하면 보상 절반`, 11, CSS.plum).setDepth(502).setAlpha(0.7));
+    const cw = 166;
+    const ch = 196;
+    MINIGAMES.forEach((g, i) => {
+      const x = W / 2 + (i % 2 === 0 ? -1 : 1) * (cw / 2 + 6);
+      const y = top + 78 + ch / 2 + Math.floor(i / 2) * (ch + 12);
+      items.push(this.gameCard(g, x, y, cw, ch, close).setDepth(502));
+    });
+    items.push(button(this, W / 2, top + 520 + 40, 160, 48, { label: '닫기', fill: PALETTE.cream, labelSize: 15, onTap: close }).setDepth(502));
+  }
+
+  gameCard(g, x, y, w, h, close) {
+    const s = this.state;
+    const check = care.canPlayGame(s, g.id);
+    const unlocked = isUnlocked(s, g);
+    const c = this.add.container(x, y);
+    const bg = this.add.graphics();
+    bg.fillStyle(PALETTE.plum, 0.15).fillRoundedRect(-w / 2, -h / 2 + 4, w, h, 14);
+    bg.fillStyle(unlocked ? PALETTE.white : PALETTE.creamDark, 1).fillRoundedRect(-w / 2, -h / 2, w, h, 14);
+    bg.lineStyle(3, PALETTE.plum, 1).strokeRoundedRect(-w / 2, -h / 2, w, h, 14);
+    c.add(bg);
+    const icon = g.icon.frame ? this.add.image(0, -h / 2 + 38, g.icon.atlas, g.icon.frame) : this.add.image(0, -h / 2 + 38, g.icon.atlas);
+    fitInto(icon, 52, 52);
+    c.add(icon);
+    const stars = '★'.repeat(g.difficulty) + '☆'.repeat(3 - g.difficulty);
+    const diff = { 1: '쉬움', 2: '보통', 3: '어려움' }[g.difficulty];
+    const rec = s.stats.minigames?.[g.id];
+    const lines = [
+      text(this, 0, -h / 2 + 82, g.name, 16, CSS.plum, { fontStyle: 'bold' }),
+      text(this, 0, -h / 2 + 104, `${stars} ${diff}`, 13, CSS.coralDark, { fontStyle: 'bold' }),
+      text(this, 0, -h / 2 + 126, `주로 ${g.focus}`, 12, CSS.plum),
+      text(this, 0, -h / 2 + 146, `에너지 -${energyCost(s, g.id)}${g.seconds ? ` · ${g.seconds}초` : ''}`, 11, CSS.plum).setAlpha(0.7),
+      text(this, 0, -h / 2 + 172, unlocked ? (rec?.best ? `최고 ${rec.best}` : '첫 도전!') : `🔒 ${unlockText(g)}`, 11, CSS.plum, { wordWrap: { width: w - 16 } }).setAlpha(0.8),
+    ];
+    c.add(lines);
+    if (!check.ok) c.setAlpha(0.55);
+    c.setSize(w, h);
+    c.setInteractive(new Phaser.Geom.Rectangle(0, 0, w, h), Phaser.Geom.Rectangle.Contains);
+    c.on('pointerdown', () => c.setScale(0.97));
+    c.on('pointerout', () => c.setScale(1));
+    c.on('pointerup', () => {
+      c.setScale(1);
+      const r = care.canPlayGame(this.state, g.id);
+      if (!r.ok) {
+        toast(this, r.message, 700);
+        return;
+      }
+      close();
+      this.save();
+      this.scene.start(g.scene);
+    });
+    return c;
+  }
+
+  // ------------------------------------------------------------------ 깜짝 이벤트
+  /** 손님·선물·조르기·날씨를 그린다. 바뀐 것이 있을 때만 다시 그린다 */
+  renderEvents() {
+    const act = activeEvents(this.state);
+    const key = act.map((e) => e.id).join('|');
+    if (key === this.eventKey) return;
+    this.eventKey = key;
+    this.eventSprites.forEach((o) => o.destroy());
+    this.eventSprites = [];
+    for (const ev of act) {
+      if (ev.kind === 'visitor') this.drawVisitor(ev);
+      else if (ev.kind === 'gift') this.drawGift(ev);
+      else if (ev.kind === 'request') this.drawRequest(ev);
+      else if (ev.kind === 'weather') this.drawWeather(ev);
+    }
+  }
+
+  /** 손님: 가족 앨범의 지난 세대 친구, 없으면 다른 테마의 친구 */
+  visitorSpecies(ev) {
+    const other = this.state.theme === 'room' ? 'field' : 'room';
+    const fam = loadFamily().map((f) => ({ speciesId: f.speciesId, theme: f.theme, name: f.name }));
+    const list = fam.length ? fam : [`${other}_child`, `${other}_baby`].map((id) => ({ speciesId: id, theme: other, name: SPECIES[id].name }));
+    return list[(ev.data.seed || 0) % list.length];
+  }
+
+  drawVisitor(ev) {
+    const v = this.visitorSpecies(ev);
+    const theme = THEMES[v.theme];
+    const sp = SPECIES[v.speciesId];
+    const pos = this.state.theme === 'room' ? { x: 322, y: 432 } : { x: 300, y: 424 };
+    const img = this.add.sprite(pos.x, pos.y, theme.atlas, sp.scaleRef).setOrigin(0.5, 1).setDepth(4);
+    fitInto(img, 90, 90);
+    img.setFlipX(true);
+    if (this.anims.exists(`${v.speciesId}:idle`)) img.play(`${v.speciesId}:idle`);
+    const bubble = text(this, pos.x, pos.y - img.displayHeight - 14, `${v.name}: 놀러 왔어!`, 11, CSS.plum, {
+      backgroundColor: 'rgba(255,255,255,0.92)',
+      padding: { x: 6, y: 3 },
+    }).setDepth(25);
+    img.setInteractive({ useHandCursor: true });
+    const greet = () => {
+      const r = handleEvent(this.state, ev.id);
+      if (!r.ok) return;
+      notify(this, r.message);
+      this.handleEvents(r.events || [], false);
+      this.sparkleAt(img.x, img.y - 50);
+      this.tweens.add({ targets: [img, bubble], alpha: 0, x: '+=60', duration: 600 });
+      this.time.delayedCall(650, () => this.refreshHud());
+      this.save();
+    };
+    img.on('pointerup', greet);
+    this.tweens.add({ targets: img, y: pos.y - 6, duration: 500, yoyo: true, repeat: -1 });
+    this.eventSprites.push(img, bubble);
+  }
+
+  drawGift(ev) {
+    const pos = this.state.theme === 'room' ? { x: 170, y: 505 } : { x: 160, y: 505 };
+    const img = this.add.image(pos.x, pos.y, 'growth_ui', 'gift').setOrigin(0.5, 1).setDepth(5);
+    fitInto(img, 46, 46);
+    img.setInteractive({ useHandCursor: true });
+    this.tweens.add({ targets: img, angle: { from: -6, to: 6 }, duration: 260, yoyo: true, repeat: -1, repeatDelay: 900 });
+    img.on('pointerup', () => {
+      const r = handleEvent(this.state, ev.id);
+      if (!r.ok) return;
+      notify(this, r.message);
+      this.sparkleAt(img.x, img.y - 30);
+      this.refreshHud();
+      this.save();
+    });
+    this.eventSprites.push(img);
+  }
+
+  drawRequest(ev) {
+    const t = text(this, this.pet.x, this.theme.petPos.y - SPECIES[this.state.speciesId].height - 26, `${GAME_BY_ID[ev.data.game].name} 하고 싶어요!`, 12, CSS.plum, {
+      fontStyle: 'bold',
+      backgroundColor: 'rgba(255,243,176,0.95)',
+      padding: { x: 7, y: 4 },
+    }).setDepth(25);
+    this.tweens.add({ targets: t, y: t.y - 4, duration: 600, yoyo: true, repeat: -1 });
+    this.eventSprites.push(t);
+  }
+
+  drawWeather(ev) {
+    if (ev.data.weather === 'sunny') {
+      const glow = this.add.rectangle(0, 0, W, SCENE_H, PALETTE.lemon, 0.14).setOrigin(0).setDepth(9);
+      this.tweens.add({ targets: glow, alpha: 0.06, duration: 1800, yoyo: true, repeat: -1 });
+      this.eventSprites.push(glow);
+      return;
+    }
+    const dimmer = this.add.rectangle(0, 0, W, SCENE_H, 0x6f86a8, 0.12).setOrigin(0).setDepth(9);
+    this.eventSprites.push(dimmer);
+    for (let i = 0; i < 36; i++) {
+      const x = (i * 53) % W;
+      const drop = this.add.rectangle(x, -20 - ((i * 97) % SCENE_H), 2, 14, 0xbfe3f7, 0.8).setOrigin(0.5, 0).setDepth(9);
+      this.tweens.add({ targets: drop, y: SCENE_H, duration: 900 + (i % 5) * 120, repeat: -1, delay: (i * 37) % 900 });
+      this.eventSprites.push(drop);
+    }
+  }
+
+  // ------------------------------------------------------------------ 하루 과제 · 도장 · 친밀도
+  openDaily() {
+    if (this.overlayOpen) return;
+    this.overlayOpen = true;
+    const s = this.state;
+    ensureDay(s, now());
+    const items = [];
+    const close = () => {
+      items.forEach((o) => o.destroy());
+      this.overlayOpen = false;
+    };
+    const D = 600;
+    items.push(dim(this, 0.55, close).setDepth(D));
+    const top = 96;
+    items.push(panel(this, 18, top, W - 36, 560, PALETTE.cream).setDepth(D + 1));
+    items.push(text(this, W / 2, top + 28, '오늘의 과제', 20, CSS.plum, { fontStyle: 'bold' }).setDepth(D + 2));
+    s.daily.missions.forEach((m, i) => {
+      const def = MISSION_BY_ID[m.id];
+      const y = top + 66 + i * 60;
+      const g = this.add.graphics().setDepth(D + 2);
+      g.fillStyle(m.done ? PALETTE.mint : PALETTE.white, 1).fillRoundedRect(32, y - 24, W - 64, 50, 12);
+      g.lineStyle(2, PALETTE.plum, 0.7).strokeRoundedRect(32, y - 24, W - 64, 50, 12);
+      items.push(g);
+      items.push(text(this, 46, y - 8, `${m.done ? '✔ ' : ''}${def.text}`, 14, CSS.plum, { fontStyle: 'bold', align: 'left' }).setOrigin(0, 0.5).setDepth(D + 3));
+      items.push(text(this, 46, y + 12, `코인 ${def.coins} · 친밀도 +${def.bond}`, 11, CSS.plum, { align: 'left' }).setOrigin(0, 0.5).setAlpha(0.7).setDepth(D + 3));
+      items.push(text(this, W - 46, y, `${m.progress}/${def.target}`, 15, CSS.plum, { fontStyle: 'bold', align: 'right' }).setOrigin(1, 0.5).setDepth(D + 3));
+    });
+    // 도장 카드
+    const sy = top + 270;
+    items.push(text(this, W / 2, sy - 22, `도장 카드 ${s.stamps || 0} / ${CONFIG.STAMP_SLOTS}`, 14, CSS.plum, { fontStyle: 'bold' }).setDepth(D + 2));
+    const cell = 42;
+    const x0 = W / 2 - (CONFIG.STAMP_SLOTS * cell) / 2 + cell / 2;
+    for (let i = 0; i < CONFIG.STAMP_SLOTS; i++) {
+      const g = this.add.graphics().setDepth(D + 2);
+      g.fillStyle(PALETTE.white, 1).fillRoundedRect(x0 + i * cell - 18, sy - 2, 36, 36, 8);
+      g.lineStyle(2, PALETTE.plum, 0.7).strokeRoundedRect(x0 + i * cell - 18, sy - 2, 36, 36, 8);
+      items.push(g);
+      if (i < (s.stamps || 0)) {
+        const st = this.add.image(x0 + i * cell, sy + 16, 'growth_ui', 'stamp').setDepth(D + 3);
+        fitInto(st, 30, 30);
+        items.push(st);
+      }
+    }
+    // 친밀도
+    const by = sy + 70;
+    const lv = bondLevel(s);
+    items.push(text(this, W / 2, by, `친밀도 Lv${lv} · ${Math.floor(s.bond || 0)} / 100`, 14, CSS.plum, { fontStyle: 'bold' }).setDepth(D + 2));
+    for (let i = 0; i < 5; i++) {
+      const h = this.add.image(W / 2 - 68 + i * 34, by + 30, 'growth_ui', i < lv ? 'heart_full' : 'heart_empty').setDepth(D + 2);
+      fitInto(h, 26, 26);
+      items.push(h);
+    }
+    // 성장
+    const gy = by + 78;
+    const pr = stageProgress(s, now());
+    const left = Math.ceil(pr.left / 60);
+    let growth;
+    if (s.endingDone) growth = `엔딩을 봤어요 · ${s.endingDone.title}`;
+    else if (s.stage === 'adult') growth = left > 0 ? `엔딩까지 약 ${left}시간 (그 뒤 첫 아침)` : '다음 아침에 엔딩이 열려요';
+    else growth = `지금 ${STAGE_NAME[s.stage]} · ${STAGE_NAME[{ egg: 'baby', baby: 'child', child: 'teen', teen: 'adult' }[s.stage]]}까지 약 ${Math.max(1, left)}시간`;
+    items.push(text(this, W / 2, gy, growth, 13, CSS.plum, { wordWrap: { width: W - 80 } }).setDepth(D + 2));
+    if (s.endingDone) {
+      items.push(
+        button(this, W / 2 - 80, top + 520, 140, 48, { label: '엔딩 다시 보기', fill: PALETTE.lemon, labelSize: 13, onTap: () => {
+          close();
+          this.save();
+          this.scene.start('Ending', { replay: true });
+        } }).setDepth(D + 2),
+        button(this, W / 2 + 80, top + 520, 140, 48, { label: '다음 세대', fill: PALETTE.coral, labelSize: 13, onTap: () => {
+          close();
+          this.save();
+          this.scene.start('ThemeSelect', { nextGen: true });
+        } }).setDepth(D + 2),
+      );
+    } else {
+      items.push(button(this, W / 2, top + 520, 160, 48, { label: '닫기', fill: PALETTE.cream, labelSize: 15, onTap: close }).setDepth(D + 2));
+    }
+  }
+
+  // ------------------------------------------------------------------ 꾸미기 아이템
+  /** 놓인 아이템을 배경에 그린다. 바뀐 것이 있을 때만 다시 그린다. */
+  renderDecor() {
+    const key = (this.state.decor || []).map((p) => `${p.slot}:${p.kind}:${decorFactor(p)}`).join('|');
+    if (key === this.decorKey) return;
+    this.decorKey = key;
+    this.decorSprites.forEach((o) => o.destroy());
+    this.decorSprites = [];
+    for (const p of this.state.decor || []) {
+      const sl = this.theme.decorSlots[p.slot];
+      const d = DECOR_BY_ID[p.kind];
+      if (!sl || !d) continue;
+      const img = this.add.image(sl.x, sl.y, 'decor', d.frame).setOrigin(0.5, 1);
+      fitInto(img, sl.size, sl.size);
+      img.setDepth(sl.y > this.theme.petPos.y ? 4 : 1);
+      if (decorFactor(p) < 1) img.setAlpha(0.72); // 낡아서 바랜 모습
+      img.setInteractive({ useHandCursor: true });
+      img.on('pointerup', () => this.showDecorInfo(p.slot));
+      this.decorSprites.push(img);
+    }
+  }
+
+  showDecorInfo(slot) {
+    if (this.overlayOpen) return;
+    const p = decorAt(this.state, slot);
+    if (!p) return;
+    const d = DECOR_BY_ID[p.kind];
+    const half = decorFactor(p) < 1;
+    const pct = Math.round((p.leftMin / p.lifeMin) * 100);
+    const eff = effectLines(d)
+      .map((l) => `${l.good ? '▼' : '▲'}${l.text}`)
+      .join(' ');
+    toast(this, `${d.name} · 남은 수명 ${pct}%\n${eff}${half ? ' (낡아서 절반)' : ''}`, 470, 2600);
+  }
+
+  flashMessage(msg) {
+    toast(this, msg, 700);
+  }
+
+  openShop(tab = 'buy') {
+    if (this.overlayOpen) return;
+    this.overlayOpen = true;
+    this.shop = openShop(this, {
+      tab,
+      onClose: () => {
+        this.overlayOpen = false;
+        this.shop = null;
+      },
+      onPick: (kind) => this.time.delayedCall(0, () => this.pickSlot(kind)),
+      onRemove: (slot, rerender) => {
+        const p = decorAt(this.state, slot);
+        if (!p) return;
+        this.confirm(`${josa(DECOR_BY_ID[p.kind].name, '을', '를')} 치울까요?\n코인은 돌려받지 못해요`, '치우기', () => {
+          const r = removeDecor(this.state, slot);
+          toast(this, r.message, 700);
+          this.save();
+          this.renderDecor();
+          rerender();
+        });
+      },
+    });
+  }
+
+  /** 산 아이템을 놓을 자리 고르기. 자리를 고른 뒤에 코인을 낸다. */
+  pickSlot(kind) {
+    const d = DECOR_BY_ID[kind];
+    this.overlayOpen = true;
+    const items = [];
+    const close = () => {
+      items.forEach((o) => o.destroy());
+      this.overlayOpen = false;
+    };
+    items.push(this.add.rectangle(0, 0, W, H, PALETTE.indigo, 0.35).setOrigin(0).setDepth(500).setInteractive());
+    items.push(
+      text(this, W / 2, 100, `${josa(d.name, '을', '를')} 놓을 자리를 골라 주세요\n${d.price}코인`, 15, CSS.cream, {
+        fontStyle: 'bold',
+        backgroundColor: 'rgba(58,46,63,0.88)',
+        padding: { x: 14, y: 8 },
+      }).setDepth(502),
+    );
+    const open = slotsOpen(this.state);
+    this.theme.decorSlots.forEach((sl, slot) => {
+      if (slot >= open) {
+        const lock = text(this, sl.x, sl.y - sl.size / 2, `🔒 ${slot === 1 ? '어린이' : '청소년'}부터`, 11, CSS.cream, {
+          backgroundColor: 'rgba(58,46,63,0.7)',
+          padding: { x: 5, y: 3 },
+        }).setDepth(502);
+        items.push(lock);
+        return;
+      }
+      const occupied = decorAt(this.state, slot);
+      const g = this.add.graphics().setDepth(501);
+      g.fillStyle(occupied ? PALETTE.coral : PALETTE.mint, 0.45).fillRoundedRect(sl.x - sl.size / 2, sl.y - sl.size, sl.size, sl.size, 14);
+      g.lineStyle(3, PALETTE.cream, 1).strokeRoundedRect(sl.x - sl.size / 2, sl.y - sl.size, sl.size, sl.size, 14);
+      items.push(g);
+      items.push(text(this, sl.x, sl.y - sl.size / 2, occupied ? '바꾸기' : '+', occupied ? 14 : 34, CSS.cream, { fontStyle: 'bold' }).setDepth(502));
+      const hit = this.add
+        .rectangle(sl.x - sl.size / 2, sl.y - sl.size, sl.size, sl.size, PALETTE.white, 0.001)
+        .setOrigin(0)
+        .setDepth(503)
+        .setInteractive({ useHandCursor: true });
+      hit.on('pointerup', () => {
+        const place = (replace) => {
+          const r = buyDecor(this.state, kind, slot, { replace });
+          toast(this, r.message, 470);
+          if (r.ok) {
+            close();
+            this.save();
+            this.refreshHud();
+            this.sparkleAt(sl.x, sl.y - sl.size / 2);
+          }
+        };
+        if (occupied) {
+          const old = DECOR_BY_ID[occupied.kind];
+          this.confirm(`${josa(old.name, '을', '를')} 치우고 ${josa(d.name, '을', '를')} 놓을까요?\n치운 아이템의 코인은 돌려받지 못해요`, '바꾸기', () => place(true), 510);
+        } else place(false);
+      });
+      items.push(hit);
+    });
+    items.push(button(this, W / 2, H - 70, 160, 52, { label: '취소', fill: PALETTE.cream, labelSize: 16, onTap: close }).setDepth(502));
+  }
+
+  /** 예/아니오 확인 창 */
+  confirm(msg, okLabel, onOk, depth = 700) {
+    const items = [];
+    const close = () => items.forEach((o) => o.destroy());
+    items.push(this.add.rectangle(0, 0, W, H, PALETTE.indigo, 0.5).setOrigin(0).setDepth(depth).setInteractive());
+    items.push(panel(this, 36, 300, W - 72, 180, PALETTE.cream).setDepth(depth + 1));
+    items.push(text(this, W / 2, 360, msg, 15, CSS.plum, { wordWrap: { width: W - 110 }, lineSpacing: 4 }).setDepth(depth + 2));
+    items.push(
+      button(this, W / 2 - 70, 438, 116, 48, { label: '취소', fill: PALETTE.creamDark, labelSize: 14, onTap: close }).setDepth(depth + 2),
+      button(this, W / 2 + 70, 438, 116, 48, { label: okLabel, fill: PALETTE.coral, labelSize: 14, onTap: () => {
+        close();
+        onOk();
+      } }).setDepth(depth + 2),
+    );
+  }
+
+  sparkleAt(x, y) {
+    for (let i = 0; i < 6; i++) {
+      const s = this.add.image(x + (i - 3) * 16, y, 'star').setDisplaySize(16, 16).setDepth(26);
+      this.tweens.add({ targets: s, y: y - 50 - (i % 3) * 12, alpha: 0, duration: 700 + i * 50, onComplete: () => s.destroy() });
+    }
+  }
+
+  // ------------------------------------------------------------------ 하루 일과 설정
+  openSettings() {
+    if (this.overlayOpen) return;
+    this.overlayOpen = true;
+    const items = [];
+    const close = () => {
+      items.forEach((i) => i.destroy());
+      this.overlayOpen = false;
+    };
+    const draft = { ...this.state.schedule };
+    const step = CONFIG.SCHEDULE_STEP_MIN;
+    items.push(dim(this, 0.55, close));
+    const top = 170;
+    items.push(panel(this, 24, top, W - 48, 400, PALETTE.cream).setDepth(501));
+    items.push(text(this, W / 2, top + 32, '하루 일과 설정', 19, CSS.plum, { fontStyle: 'bold' }).setDepth(502));
+    items.push(text(this, W / 2, top + 60, '밤에는 친구도 자요. 내 생활에 맞게 정해 주세요', 12, CSS.plum).setDepth(502).setAlpha(0.75));
+
+    const row = (label, key, y) => {
+      items.push(text(this, 52, y, label, 16, CSS.plum, { fontStyle: 'bold', align: 'left' }).setOrigin(0, 0.5).setDepth(502));
+      const value = text(this, W - 128, y, formatMinute(draft[key]), 20, CSS.plum, { fontStyle: 'bold' }).setDepth(502);
+      items.push(value);
+      const change = (d) => {
+        draft[key] = (draft[key] + d + 1440) % 1440;
+        value.setText(formatMinute(draft[key]));
+        update();
+      };
+      items.push(button(this, W - 190, y, 48, 48, { label: '−', labelSize: 20, onTap: () => change(-step) }).setDepth(502));
+      items.push(button(this, W - 66, y, 48, 48, { label: '+', labelSize: 20, onTap: () => change(step) }).setDepth(502));
+    };
+    row('취침 시각', 'bed', top + 112);
+    row('기상 시각', 'wake', top + 176);
+    const info = text(this, W / 2, top + 236, '', 13, CSS.plum, { wordWrap: { width: W - 90 } }).setDepth(502);
+    items.push(info);
+    items.push(
+      text(this, W / 2, top + 278, `낮에만, 하루 한 번 바꿀 수 있어요 · 잠은 ${CONFIG.SLEEP_MIN_HOURS}~${CONFIG.SLEEP_MAX_HOURS}시간`, 11, CSS.plum).setDepth(502).setAlpha(0.65),
+    );
+    const update = () => {
+      const problem = scheduleProblem(draft);
+      const hours = sleepMinutes(draft) / 60;
+      const nowPhase = phaseAt(now(), draft);
+      info.setText(problem ? `⚠ ${problem}` : `잠 ${hours}시간 · 지금은 바꾼 일정으로 '${PHASE_NAME[nowPhase]}'`);
+      info.setColor(problem ? CSS.coralDark : CSS.plum);
+    };
+    update();
+    items.push(
+      button(this, W / 2 - 112, top + 338, 96, 48, { label: '도움말', fill: PALETTE.mint, labelSize: 14, onTap: () => {
+        close();
+        this.save();
+        this.scene.start('Help', { returnTo: 'Game', tab: 'time' });
+      } }).setDepth(502),
+      button(this, W / 2, top + 338, 96, 48, { label: '취소', fill: PALETTE.creamDark, labelSize: 14, onTap: close }).setDepth(502),
+      button(this, W / 2 + 112, top + 338, 96, 48, { label: '저장', fill: PALETTE.coral, labelSize: 14, onTap: () => {
+        const r = care.setSchedule(this.state, draft, now());
+        toast(this, r.message, 700);
+        if (r.ok) {
+          close();
+          this.refreshHud();
+          this.save();
+        }
+      } }).setDepth(502),
+    );
   }
 
   goHome() {
@@ -343,14 +940,63 @@ export class GameScene extends Phaser.Scene {
   handleEvents(events, silent) {
     for (const e of events) {
       if (e.type === 'hatched') this.celebrate('알이 부화했어요! 🎉', `${this.state.theme}_egg:hatch`);
-      else if (e.type === 'evolved') this.celebrate(`${SPECIES[e.speciesId].name}(으)로 진화했어요!`, null);
+      else if (e.type === 'evolved') {
+        const nm = displayName(this.state, SPECIES[e.speciesId].name);
+        const extra = e.to === 'teen' && this.state.personality ? ` 성격은 '${PERSONALITY_NAME[this.state.personality]}'` : '';
+        this.celebrate(`${STAGE_NAME[e.to]}! ${josaRo(nm)} 자랐어요.${extra}`, null);
+      } else if (e.type === 'missionDone') notify(this, `과제 완료: ${MISSION_BY_ID[e.id].text} (코인 +${e.coins})`);
+      else if (e.type === 'stamp') notify(this, `도장 꾹! 오늘 과제를 다 했어요 (${e.count}/${CONFIG.STAMP_SLOTS})`);
+      else if (e.type === 'bondUp') notify(this, `친밀도 Lv${e.level}! 더 친해졌어요`);
+      else if (e.type === 'anniversary') notify(this, `${e.day}번째 아침 기념일! 코인 +${e.coins}`);
+      else if (e.type === 'firstGift') notify(this, `${josa(DECOR_BY_ID[e.kind].name, '이', '가')} 선물로 도착했어요!`, 2400);
+      else if (!silent && e.type === 'eventStart') {
+        if (e.kind === 'visitor') notify(this, '손님이 놀러 왔어요! 눌러서 인사해요');
+        else if (e.kind === 'gift') notify(this, '선물 상자가 놓여 있어요!');
+        else if (e.kind === 'request') notify(this, `${GAME_BY_ID[e.data.game].name} 하고 싶어요! (2시간 동안 코인 1.5배)`);
+        else if (e.kind === 'weather') notify(this, `${WEATHER_NAME[e.data.weather]}이에요`);
+      } else if (!silent && e.type === 'eventMissed') notify(this, e.kind === 'visitor' ? '손님이 기다리다 돌아갔어요' : '선물 상자가 사라졌어요');
       else if (!silent && e.type === 'sick') toast(this, '아파요... 약이 필요해요');
       else if (!silent && e.type === 'mistake') toast(this, '케어 미스! 더 신경 써 주세요');
       else if (!silent && e.type === 'poop') toast(this, '응가를 했어요');
+      else if (!silent && e.type === 'sleep') toast(this, e.tucked ? `재워 줘서 고마워요 (행복 +${CONFIG.TUCK_IN_HAPPINESS}) 잘 자요` : '잘 시간이에요. 불을 끄고 잠들었어요');
+      else if (!silent && e.type === 'wake') toast(this, '좋은 아침! 배가 고프고 응가도 했어요');
+      else if (!silent && e.type === 'resleep') toast(this, '다시 잠들었어요');
+      else if (e.type === 'decorWorn') toast(this, `${josa(DECOR_BY_ID[e.kind].name, '이', '가')} 낡아서 치웠어요`, 470, 2400);
+      else if (!silent && e.type === 'decorHalf') toast(this, `${josa(DECOR_BY_ID[e.kind].name, '이', '가')} 낡기 시작했어요 (효과 절반)`, 470, 2400);
     }
   }
 
   celebrate(msg, animKey) {
+    const isHatch = animKey && animKey.endsWith(':hatch');
+    if (isHatch && !this.anims.exists(animKey)) {
+      // 부화 프레임이 없는 테마: 알을 흔들다가 톡 터지며 새 모습이 나온다
+      const egg = SPECIES[`${this.state.theme}_egg`];
+      this.busy = true;
+      this.eggWobble(false);
+      this.pet.anims.stop();
+      this.pet.setFrame(egg.scaleRef);
+      const ref = this.textures.getFrame(this.theme.atlas, egg.scaleRef);
+      this.pet.setScale(egg.height / ref.height);
+      this.tweens.add({
+        targets: this.pet,
+        angle: { from: -10, to: 10 },
+        duration: 70,
+        yoyo: true,
+        repeat: 6,
+        onComplete: () => {
+          this.pet.setAngle(0);
+          this.busy = false;
+          this.refreshPet(true);
+          const sx = this.pet.scaleX;
+          const sy = this.pet.scaleY;
+          this.pet.setScale(0.01);
+          this.tweens.add({ targets: this.pet, scaleX: sx, scaleY: sy, duration: 380, ease: 'Back.easeOut' });
+          this.sparkle();
+        },
+      });
+      this.time.delayedCall(300, () => notify(this, msg, 2600));
+      return;
+    }
     if (animKey && this.anims.exists(animKey)) {
       // 부화: 알 프레임으로 깨지는 연출을 먼저 보여 주고 새 모습으로 바꾼다
       this.busy = true;
@@ -363,12 +1009,16 @@ export class GameScene extends Phaser.Scene {
     } else {
       this.refreshPet(true);
     }
+    this.sparkle();
+    this.time.delayedCall(300, () => notify(this, msg, 2600));
+  }
+
+  sparkle() {
     this.cameras.main.flash(400, 255, 243, 176);
     for (let i = 0; i < 8; i++) {
-      const s = this.add.image(this.pet.x + (i - 4) * 28, this.pet.y - 60, 'star').setScale(0.35).setDepth(26);
+      const s = this.add.image(this.pet.x + (i - 4) * 28, this.pet.y - 60, 'star').setDisplaySize(22, 22).setDepth(26);
       this.tweens.add({ targets: s, y: s.y - 80 - (i % 3) * 20, alpha: 0, duration: 900 + i * 60, onComplete: () => s.destroy() });
     }
-    this.time.delayedCall(300, () => toast(this, msg, 470, 2600));
   }
 
   reportAbsence(events) {
@@ -377,7 +1027,15 @@ export class GameScene extends Phaser.Scene {
     if (n('poop')) parts.push(`응가 ${n('poop')}번`);
     if (n('mistake')) parts.push(`케어 미스 ${n('mistake')}번`);
     if (n('sick')) parts.push('병에 걸렸어요');
+    if (n('missionDone')) parts.push(`과제 ${n('missionDone')}개 완료`);
+    if (n('eventMissed')) parts.push(`놓친 깜짝 일 ${n('eventMissed')}개`);
+    if (n('wake')) parts.push(n('wake') > 1 ? `밤을 ${n('wake')}번 보냈어요` : '밤새 푹 자고 일어났어요');
+    else if (n('sleep')) parts.push('지금은 자고 있어요');
     if (events.some((e) => e.type === 'skipped')) parts.push('(7일 이후는 멈춰 있었어요)');
+    if (events.some((e) => e.type === 'clockBack')) {
+      toast(this, '기기 시계가 과거로 바뀌어서 그 사이는 계산하지 않았어요', 470, 3200);
+      return;
+    }
     toast(this, parts.join(' '), 470, 3200);
   }
 
@@ -392,33 +1050,43 @@ export class GameScene extends Phaser.Scene {
     mergeDex(this.state.discoveredIds);
     const discovered = new Set(loadDex());
     const items = [];
-    let page = this.state.theme;
+    // 쪽: 테마마다 "자라는 모습" 과 "성체" 두 쪽
+    const PAGES = [];
+    for (const t of [this.state.theme, this.state.theme === 'room' ? 'field' : 'room']) PAGES.push({ theme: t, part: 'grow' }, { theme: t, part: 'adult' });
+    let pageIdx = 0;
+    const family = loadFamily();
     const close = () => {
       items.forEach((i) => i.destroy());
       this.overlayOpen = false;
     };
     items.push(dim(this, 0.6));
 
+    // 슬롯 좌표는 원본 도감 이미지 픽셀 기준이라, 원본 크기(size)에 대한 비율로 환산한다
+    const dexInfo = this.cache.json.get('pokedex_slots');
+    const slots = dexInfo.slots;
+    const srcW = dexInfo.size.w;
+    const srcH = dexInfo.size.h;
     const frameW = 340;
-    const scale = frameW / 896;
+    const scale = frameW / srcW;
     const fx = W / 2;
-    const fy = 20 + (1200 * scale) / 2;
-    const frame = this.add.image(fx, fy, 'pokedex_frame').setScale(scale).setDepth(501);
+    const fy = 20 + (srcH * scale) / 2;
+    const frame = this.add.image(fx, fy, 'pokedex_frame').setDisplaySize(frameW, srcH * scale).setDepth(501);
     items.push(frame);
-    const slots = this.cache.json.get('pokedex_slots').slots;
-    const title = text(this, fx, fy - (1200 * scale) / 2 + 118 * scale, '', 15, CSS.cream, { fontStyle: 'bold' }).setDepth(503);
+    const title = text(this, fx, fy - (srcH * scale) / 2 + 118 * scale, '', 13, CSS.cream, { fontStyle: 'bold' }).setDepth(503);
     items.push(title);
     let pageItems = [];
 
     const render = () => {
       pageItems.forEach((i) => i.destroy());
       pageItems = [];
+      const { theme: page, part } = PAGES[pageIdx];
       const theme = THEMES[page];
-      title.setText(`도감 · ${theme.name}`);
-      const order = DEX_ORDER[page];
+      title.setText(`${theme.name} · ${part === 'grow' ? '자라는 모습' : '성체'}`);
+      const full = DEX_ORDER[page];
+      const order = part === 'grow' ? full.slice(0, 4) : full.slice(4);
       slots.forEach((slot, i) => {
-        const cx = fx + (slot.x - 448) * scale;
-        const cy = fy + (slot.y - 600) * scale;
+        const cx = fx + (slot.x - srcW / 2) * scale;
+        const cy = fy + (slot.y - srcH / 2) * scale;
         const sw = slot.w * scale;
         const sh = slot.h * scale;
         if (i < order.length) {
@@ -434,7 +1102,15 @@ export class GameScene extends Phaser.Scene {
             const branch = id.split('_').pop();
             pageItems.push(text(this, cx, cy + sh / 2 - 26, BRANCH_HINT[branch], 8, CSS.plum, { wordWrap: { width: sw - 12 } }).setDepth(502).setAlpha(0.7));
           }
-        } else {
+        } else if (part === 'adult') {
+          if (i !== order.length) return;
+          // 엔딩 배지: 이 테마에서 본 엔딩 수
+          const seen = family.filter((f) => f.theme === page).length + (this.state.endingDone && this.state.theme === page ? 1 : 0);
+          const img = this.add.image(cx, cy - 8, 'growth_ui', 'badge').setDepth(502);
+          fitInto(img, sw - 40, sh - 50);
+          if (!seen) img.setAlpha(0.25);
+          pageItems.push(img, text(this, cx, cy + sh / 2 - 12, seen ? `엔딩 ${seen}번` : '엔딩 ???', 11, CSS.plum, { fontStyle: 'bold' }).setDepth(502));
+        } else if (i === slots.length - 1) {
           // 현재 상태 슬롯
           const sp = SPECIES[this.state.speciesId];
           const img = this.add.image(cx, cy - 8, this.theme.atlas, sp.scaleRef).setDepth(502);
@@ -448,23 +1124,44 @@ export class GameScene extends Phaser.Scene {
           );
         }
       });
-      const count = order.filter((id) => discovered.has(id)).length;
-      pageItems.push(text(this, fx, fy + (1200 * scale) / 2 - 36, `${count} / ${order.length} 발견`, 12, CSS.plum).setDepth(502));
+      const count = full.filter((id) => discovered.has(id)).length;
+      pageItems.push(text(this, fx, fy + (srcH * scale) / 2 - 36, `${theme.name} ${count} / ${full.length} 발견 · ${pageIdx + 1}/${PAGES.length}쪽`, 12, CSS.plum).setDepth(502));
     };
     render();
 
-    const flip = () => {
-      page = page === 'room' ? 'field' : 'room';
+    const flip = (d = 1) => {
+      pageIdx = (pageIdx + d + PAGES.length) % PAGES.length;
       render();
     };
     // 프레임 양옆 화살표 영역
-    const arrowY = fy + (600 - 600) * scale;
+    const arrowY = fy;
     const left = this.add.rectangle(fx - frameW / 2 + 22, arrowY, 44, 120, PALETTE.plum, 0.001).setDepth(503).setInteractive();
     const right = this.add.rectangle(fx + frameW / 2 - 22, arrowY, 44, 120, PALETTE.plum, 0.001).setDepth(503).setInteractive();
-    left.on('pointerup', flip);
-    right.on('pointerup', flip);
+    left.on('pointerup', () => flip(-1));
+    right.on('pointerup', () => flip(1));
     items.push(left, right);
     items.push(button(this, W / 2, H - 110, 200, 52, { label: '닫기', fill: PALETTE.cream, labelSize: 16, onTap: () => { pageItems.forEach((i) => i.destroy()); close(); } }).setDepth(503));
-    items.push(button(this, W / 2, H - 50, 200, 44, { label: '다른 테마 보기 ◀ ▶', fill: PALETTE.mint, labelSize: 13, onTap: flip }).setDepth(503));
+    items.push(button(this, W / 2, H - 50, 200, 44, { label: '다음 쪽 ▶', fill: PALETTE.mint, labelSize: 13, onTap: () => flip(1) }).setDepth(503));
   }
+}
+
+/** 원 (ox,oy,R) 에서 원 (ix,iy,r) 을 뺀 초승달 외곽선 */
+function crescentPoints(ox, oy, R, ix, iy, r) {
+  const pts = [];
+  const toward = Math.atan2(iy - oy, ix - ox);
+  const N = 48;
+  for (let k = 0; k <= N; k++) {
+    const a = toward + (2 * Math.PI * k) / N;
+    const x = ox + Math.cos(a) * R;
+    const y = oy + Math.sin(a) * R;
+    if (Math.hypot(x - ix, y - iy) > r) pts.push({ x, y });
+  }
+  // 바깥 호의 끝점에서 이어지도록 안쪽 호는 반대 방향으로 돈다
+  for (let k = 0; k <= N; k++) {
+    const a = toward + 2 * Math.PI - (2 * Math.PI * k) / N;
+    const x = ix + Math.cos(a) * r;
+    const y = iy + Math.sin(a) * r;
+    if (Math.hypot(x - ox, y - oy) < R) pts.push({ x, y });
+  }
+  return pts;
 }

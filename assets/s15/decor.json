@@ -1,0 +1,133 @@
+{
+ "frames": {
+  "deco_0": {
+   "frame": {
+    "x": 0,
+    "y": 0,
+    "w": 120,
+    "h": 89
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 120,
+    "h": 89
+   },
+   "sourceSize": {
+    "w": 120,
+    "h": 89
+   }
+  },
+  "deco_1": {
+   "frame": {
+    "x": 122,
+    "y": 0,
+    "w": 106,
+    "h": 70
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 106,
+    "h": 70
+   },
+   "sourceSize": {
+    "w": 106,
+    "h": 70
+   }
+  },
+  "deco_2": {
+   "frame": {
+    "x": 230,
+    "y": 0,
+    "w": 144,
+    "h": 79
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 144,
+    "h": 79
+   },
+   "sourceSize": {
+    "w": 144,
+    "h": 79
+   }
+  },
+  "deco_3": {
+   "frame": {
+    "x": 376,
+    "y": 0,
+    "w": 81,
+    "h": 96
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 81,
+    "h": 96
+   },
+   "sourceSize": {
+    "w": 81,
+    "h": 96
+   }
+  },
+  "deco_4": {
+   "frame": {
+    "x": 459,
+    "y": 0,
+    "w": 68,
+    "h": 105
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 68,
+    "h": 105
+   },
+   "sourceSize": {
+    "w": 68,
+    "h": 105
+   }
+  },
+  "deco_5": {
+   "frame": {
+    "x": 529,
+    "y": 0,
+    "w": 136,
+    "h": 81
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 136,
+    "h": 81
+   },
+   "sourceSize": {
+    "w": 136,
+    "h": 81
+   }
+  }
+ },
+ "meta": {
+  "app": "poketkium build_assets",
+  "size": {
+   "w": 665,
+   "h": 105
+  },
+  "scale": "0.4068",
+  "image": "decor.png"
+ }
+}

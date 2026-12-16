@@ -1,0 +1,113 @@
+{
+ "frames": {
+  "stamp": {
+   "frame": {
+    "x": 0,
+    "y": 0,
+    "w": 96,
+    "h": 96
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 96,
+    "h": 96
+   },
+   "sourceSize": {
+    "w": 96,
+    "h": 96
+   }
+  },
+  "heart_full": {
+   "frame": {
+    "x": 98,
+    "y": 0,
+    "w": 82,
+    "h": 73
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 82,
+    "h": 73
+   },
+   "sourceSize": {
+    "w": 82,
+    "h": 73
+   }
+  },
+  "heart_empty": {
+   "frame": {
+    "x": 182,
+    "y": 0,
+    "w": 82,
+    "h": 73
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 82,
+    "h": 73
+   },
+   "sourceSize": {
+    "w": 82,
+    "h": 73
+   }
+  },
+  "gift": {
+   "frame": {
+    "x": 266,
+    "y": 0,
+    "w": 96,
+    "h": 89
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 96,
+    "h": 89
+   },
+   "sourceSize": {
+    "w": 96,
+    "h": 89
+   }
+  },
+  "badge": {
+   "frame": {
+    "x": 364,
+    "y": 0,
+    "w": 82,
+    "h": 82
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 82,
+    "h": 82
+   },
+   "sourceSize": {
+    "w": 82,
+    "h": 82
+   }
+  }
+ },
+ "meta": {
+  "app": "poketkium build_assets",
+  "size": {
+   "w": 446,
+   "h": 96
+  },
+  "scale": "0.5714",
+  "image": "growth_ui.png"
+ }
+}

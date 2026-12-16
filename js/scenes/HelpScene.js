@@ -2,7 +2,7 @@ import Phaser from '../../vendor/phaser-4.2.1.esm.min.js';
 import { PALETTE, CSS } from '../data/palette.js';
 import { buildHelp } from '../data/help.js';
 import { loadState, loadDex } from '../state.js';
-import { W, H, DPR } from '../layout.js';
+import { W, H, ZOOM } from '../layout.js';
 import { setupCamera, text, button, fitInto } from '../ui/widgets.js';
 
 const INDEX_TAB = { id: 'index', name: '찾아보기' };
@@ -36,7 +36,7 @@ export class HelpScene extends Phaser.Scene {
     const discovered = new Set(loadDex());
     const save = loadState();
     if (save) save.discoveredIds.forEach((id) => discovered.add(id));
-    this.help = buildHelp({ discovered });
+    this.help = buildHelp({ discovered, schedule: save ? save.schedule : undefined });
     this.tabs = [...this.help.categories, INDEX_TAB];
 
     this.add.rectangle(0, 0, W, H, PALETTE.cream).setOrigin(0);
@@ -49,11 +49,10 @@ export class HelpScene extends Phaser.Scene {
     g.lineBetween(0, BODY_Y - 1, W, BODY_Y - 1);
 
     // 본문 카메라: 화면 아래쪽 영역에 원점(0,0) 기준으로 붙인다
-    this.bodyCam = this.cameras.add(0, BODY_Y * DPR, W * DPR, BODY_H * DPR);
+    this.bodyCam = this.cameras.add(0, 0, 1, 1);
     this.bodyCam.setOrigin(0, 0);
-    this.bodyCam.setZoom(DPR);
     this.bodyCam.setBackgroundColor(CSS.cream);
-    this.bodyCam.setScroll(BX, 0);
+    this.onRelayout();
     this.body = [];
     this.contentH = 0;
 
@@ -61,9 +60,17 @@ export class HelpScene extends Phaser.Scene {
     this.showTab(this.startTab);
   }
 
+  /** 화면 크기가 바뀌면 본문 카메라 영역을 다시 맞춘다 */
+  onRelayout() {
+    if (!this.bodyCam) return;
+    this.bodyCam.setViewport(0, Math.round(BODY_Y * ZOOM), Math.round(W * ZOOM), Math.round(BODY_H * ZOOM));
+    this.bodyCam.setZoom(ZOOM);
+    this.bodyCam.setScroll(BX, this.scrollY || 0);
+  }
+
   // ------------------------------------------------------------------ 탭
   buildTabs() {
-    const cols = 4;
+    const cols = 5;
     const w = (W - PAD * 2 - TAB_GAP * (cols - 1)) / cols;
     this.tabButtons = {};
     this.tabs.forEach((tab, i) => {
@@ -228,17 +235,17 @@ export class HelpScene extends Phaser.Scene {
     this.velocity = 0;
     this.drag = null;
     this.dragMoved = false;
-    const inBody = (p) => p.y / DPR >= BODY_Y;
+    const inBody = (p) => p.y / ZOOM >= BODY_Y;
 
     this.input.on('pointerdown', (p) => {
       this.dragMoved = false;
       if (!inBody(p)) return;
-      this.drag = { y: p.y / DPR, scroll: this.scrollY, lastY: p.y / DPR, lastT: performance.now() };
+      this.drag = { y: p.y / ZOOM, scroll: this.scrollY, lastY: p.y / ZOOM, lastT: performance.now() };
       this.velocity = 0;
     });
     this.input.on('pointermove', (p) => {
       if (!this.drag || !p.isDown) return;
-      const y = p.y / DPR;
+      const y = p.y / ZOOM;
       const dy = y - this.drag.y;
       if (Math.abs(dy) > TAP_SLOP) this.dragMoved = true;
       if (!this.dragMoved) return;

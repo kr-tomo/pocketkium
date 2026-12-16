@@ -1,14 +1,30 @@
 import Phaser from '../../vendor/phaser-4.2.1.esm.min.js';
 import { PALETTE, CSS, FONT } from '../data/palette.js';
-import { W, H, DPR } from '../layout.js';
+import { W, H, ZOOM } from '../layout.js';
 
-/** 씬 카메라를 논리 좌표계(390x844)에 맞춘다. 모든 씬의 create() 첫 줄에서 호출. */
+/**
+ * 씬 카메라를 논리 좌표계(390x844)에 맞춘다. 모든 씬의 create() 첫 줄에서 호출.
+ * 화면 크기가 바뀌면(kium-relayout) 다시 맞추고, 씬이 onRelayout() 을 가지면 함께 부른다.
+ */
 export function setupCamera(scene) {
   const cam = scene.cameras.main;
-  cam.setZoom(DPR);
-  cam.centerOn(W / 2, H / 2);
+  const fit = () => {
+    cam.setViewport(0, 0, scene.scale.width, scene.scale.height);
+    cam.setZoom(ZOOM);
+    cam.centerOn(W / 2, H / 2);
+    if (scene.onRelayout) scene.onRelayout();
+  };
   cam.setBackgroundColor(CSS.cream);
+  fit();
+  const game = scene.sys.game;
+  game.events.on('kium-relayout', fit);
+  scene.events.once('shutdown', () => game.events.off('kium-relayout', fit));
   return cam;
+}
+
+/** 캔버스 해상도에 맞춘 텍스트 해상도 */
+export function textResolution() {
+  return Math.max(1, ZOOM);
 }
 
 export function text(scene, x, y, str, size = 16, color = CSS.plum, extra = {}) {
@@ -17,7 +33,7 @@ export function text(scene, x, y, str, size = 16, color = CSS.plum, extra = {}) 
       fontFamily: FONT,
       fontSize: `${size}px`,
       color,
-      resolution: DPR,
+      resolution: textResolution(),
       align: 'center',
       ...extra,
     })
@@ -148,6 +164,24 @@ export function toast(scene, msg, y = 470, duration = 1800) {
     scene.tweens.add({ targets: t, alpha: 0, duration: 250, onComplete: () => t.destroy() });
   });
   return t;
+}
+
+/** 알림을 차례로 보여 준다 (과제 완료·도장처럼 한꺼번에 여러 개 생길 때) */
+export function notify(scene, msg, duration = 1700) {
+  if (!scene.__notifyQ) scene.__notifyQ = [];
+  scene.__notifyQ.push(msg);
+  if (scene.__notifyBusy) return;
+  const next = () => {
+    const m = scene.__notifyQ.shift();
+    if (m === undefined || !scene.sys.isActive()) {
+      scene.__notifyBusy = false;
+      return;
+    }
+    scene.__notifyBusy = true;
+    toast(scene, m, 430, duration);
+    scene.time.delayedCall(duration + 300, next);
+  };
+  next();
 }
 
 /** 전체 화면을 덮는 반투명 막. 아래 오브젝트로 입력이 내려가지 않는다. */
