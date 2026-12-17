@@ -136,6 +136,19 @@ export const CONFIG = {
     bounce: { energy: 8, happinessPerBounce: 3, happinessMax: 45, healthBonusAt: 10, healthBonus: 5 },
   },
 
+  // 난이도 (rules/difficulty.js). 새 친구를 시작할 때 고르고 바꿀 수 없다. 다음 세대로 이어진다.
+  //   decay      : 배고픔 · 행복 · 에너지 감소 속도 배율 (꾸미기 ±20% 상한과 따로 곱한다)
+  //   poopMin · sickMin · mistakeMin : 응가 간격 · 병 걸리기까지 · 케어 미스 판정 (분)
+  //   gentleMax · careMax · rareMax  : 성격 "다정한" · 성체 보살핌 · 성체 희귀의 케어 미스 상한
+  //   rareBond   : 성체 희귀에 필요한 친밀도 레벨
+  DIFFICULTY: {
+    easy: { name: '쉬움', decay: 0.75, poopMin: 60, sickMin: 30, mistakeMin: 45, gentleMax: 5, careMax: 9, rareMax: 3, rareBond: 3 },
+    normal: { name: '보통', decay: 1, poopMin: 50, sickMin: 20, mistakeMin: 30, gentleMax: 3, careMax: 6, rareMax: 2, rareBond: 4 },
+    hard: { name: '어려움', decay: 1.25, poopMin: 40, sickMin: 15, mistakeMin: 20, gentleMax: 2, careMax: 4, rareMax: 1, rareBond: 5 },
+  },
+  SLOTS: 5, // 한 번에 키울 수 있는 친구 수
+  NAME_MAX: 6, // 펫 이름 글자 수 (공백 포함)
+
   // 기본값
   DEFAULTS: { hunger: 80, happiness: 75, energy: 85, health: 90, coins: 50 },
 };

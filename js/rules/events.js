@@ -34,8 +34,10 @@ export function planDay(state, fromMs, nowMs = fromMs) {
   const awake = 24 * 60 - sleepMinutes(state.schedule);
   const winStart = Math.max(nowMs, wakeMs + 60 * 60000);
   const winEnd = wakeMs + (awake - 120) * 60000;
+  // 새 세대의 첫 방문(부모)은 아직 끝나지 않았으면 다음 날로 넘어가도 남긴다
+  const keep = (state.events || []).filter((e) => e.data && e.data.parent && (e.status === 'planned' || e.status === 'active'));
   if (winEnd <= winStart) {
-    state.events = [];
+    state.events = keep;
     return;
   }
   const count = CONFIG.EVENTS_FIXED + (rng() < CONFIG.EVENTS_EXTRA_CHANCE ? 1 : 0);
@@ -53,7 +55,7 @@ export function planDay(state, fromMs, nowMs = fromMs) {
     if (kind === 'visitor') data.seed = Math.floor(rng() * 1e9);
     list.push({ id: `${key}-${i}`, kind, at, status: 'planned', data });
   }
-  state.events = list.sort((a, b) => a.at - b.at);
+  state.events = [...keep, ...list].sort((a, b) => a.at - b.at);
 }
 
 /** 1분마다: 시작·만료 처리. 밤에는 새로 시작하지 않는다 */

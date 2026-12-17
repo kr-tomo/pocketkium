@@ -4,6 +4,7 @@
 //   청소년 → 성체 : 성체 갈래(보살핌 / 장난꾸러기 / 희귀) — 어린이 + 청소년 기간 기록
 import { CONFIG } from './config.js';
 import { bondLevel } from './bond.js';
+import { difficultyOf } from './difficulty.js';
 
 export const STAGES = ['egg', 'baby', 'child', 'teen', 'adult'];
 export const NEXT_STAGE = { egg: 'baby', baby: 'child', child: 'teen', teen: 'adult' };
@@ -29,22 +30,23 @@ function snackRatio(p) {
 /** 성격: 어린이 기간을 잘 돌봤으면 다정한, 아니면 개구쟁이 */
 export function pickPersonality(state) {
   const p = state.period || emptyPeriod();
-  return p.mistakes <= CONFIG.GENTLE_MAX_MISTAKES && snackRatio(p) <= CONFIG.GENTLE_MAX_SNACK_RATIO ? 'gentle' : 'playful';
+  return p.mistakes <= difficultyOf(state).gentleMax && snackRatio(p) <= CONFIG.GENTLE_MAX_SNACK_RATIO ? 'gentle' : 'playful';
 }
 
 /** 성체 갈래. 케어 품질이 좋을수록 rare > care > wild 순 */
 export function pickAdultBranch(state) {
   const p = state.period || emptyPeriod();
   const kinds = Object.keys(p.kinds || {}).length;
+  const dif = difficultyOf(state);
   if (
-    p.mistakes <= CONFIG.RARE_MAX_MISTAKES &&
+    p.mistakes <= dif.rareMax &&
     p.plays >= CONFIG.RARE_MIN_PLAYS &&
     kinds >= CONFIG.RARE_MIN_KINDS &&
-    bondLevel(state) >= CONFIG.RARE_MIN_BOND_LEVEL
+    bondLevel(state) >= dif.rareBond
   ) {
     return 'rare';
   }
-  if (p.mistakes <= CONFIG.CARE_MAX_MISTAKES && snackRatio(p) <= CONFIG.CARE_MAX_SNACK_RATIO) return 'care';
+  if (p.mistakes <= dif.careMax && snackRatio(p) <= CONFIG.CARE_MAX_SNACK_RATIO) return 'care';
   return 'wild';
 }
 

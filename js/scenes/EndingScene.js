@@ -3,14 +3,14 @@
 import Phaser from '../../vendor/phaser-4.2.1.esm.min.js';
 import { PALETTE, CSS } from '../data/palette.js';
 import { SPECIES, THEMES } from '../data/species.js';
-import { loadState, saveState } from '../state.js';
+import { loadState, saveState, loadFamily, mergeDexHard } from '../state.js';
 import { endingSummary, markEndingSeen, wealthStatus, GRADES } from '../rules/legacy.js';
 import { BRANCH_NAME } from '../rules/evolution.js';
 import { josa } from '../rules/josa.js';
 import { now } from '../clock.js';
 import { W, H } from '../layout.js';
 import { setupCamera, text, button, fitInto } from '../ui/widgets.js';
-import { openThemePicker, startNextGeneration } from '../ui/nextgen.js';
+import { nextGenerationFlow } from '../ui/nextgen.js';
 
 const PAGES = 5;
 
@@ -27,7 +27,7 @@ export class EndingScene extends Phaser.Scene {
     setupCamera(this);
     this.state = loadState();
     if (!this.state) {
-      this.scene.start('ThemeSelect');
+      this.scene.start('Home');
       return;
     }
     this.theme = THEMES[this.state.theme];
@@ -115,8 +115,9 @@ export class EndingScene extends Phaser.Scene {
       this.tweens.add({ targets: badge, scale: { from: badge.scale * 1.4, to: badge.scale }, duration: 500, ease: 'Back.easeOut' });
       this.add_(text(this, W / 2, 530, s.name, 22, CSS.plum, { fontStyle: 'bold' }));
       const color = s.grade === 'gold' ? '#c99a1c' : s.grade === 'silver' ? '#8a8a9a' : '#b0703c';
-      this.add_(text(this, W / 2, 566, GRADES[s.grade].name, 20, color, { fontStyle: 'bold' }));
-      this.add_(text(this, W / 2, 600, `${BRANCH_NAME[this.state.branch]} 성체 · ${this.state.generation || 1}세대`, 13, CSS.plum).setAlpha(0.7));
+      const hard = this.state.difficulty === 'hard';
+      this.add_(text(this, W / 2, 566, `${GRADES[s.grade].name}${hard ? ' ★' : ''}`, 20, color, { fontStyle: 'bold' }));
+      this.add_(text(this, W / 2, 600, `${s.speciesName} · ${this.lineageLine()}${hard ? ' · 어려움' : ''}`, 13, CSS.plum).setAlpha(0.7));
       for (let i = 0; i < 5; i++) {
         const h = this.add_(this.add.image(W / 2 - 64 + i * 32, 640, 'growth_ui', i < s.bondLevel ? 'heart_full' : 'heart_empty'));
         fitInto(h, 24, 24);
@@ -134,6 +135,14 @@ export class EndingScene extends Phaser.Scene {
     }
   }
 
+  /** "○○ 가문의 N번째 친구": 세대 수는 엔딩과 가족 앨범에만 숫자로 남긴다 */
+  lineageLine() {
+    const gen = this.state.generation || 1;
+    if (gen === 1) return '가문의 첫 친구';
+    const first = loadFamily().find((f) => f.lineageId === this.state.lineageId);
+    return first ? `${first.name} 가문의 ${gen}번째 친구` : `가문의 ${gen}번째 친구`;
+  }
+
   showChoice() {
     const st = this.state;
     const ws = wealthStatus(st.coins, st.schedule);
@@ -146,6 +155,7 @@ export class EndingScene extends Phaser.Scene {
     this.add_(text(this, W / 2, 250, tierLine, 12, CSS.plum, { wordWrap: { width: W - 60 } }).setAlpha(0.8));
     const keep = () => {
       if (!this.replay) markEndingSeen(st, this.summary, now());
+      if (st.difficulty === 'hard') mergeDexHard([st.speciesId]);
       saveState(st);
       this.scene.start('Game');
     };
@@ -159,10 +169,11 @@ export class EndingScene extends Phaser.Scene {
         fill: PALETTE.coral,
         labelSize: 17,
         onTap: () =>
-          openThemePicker(this, st, (themeId) => {
-            if (!this.replay) markEndingSeen(st, this.summary, now());
-            startNextGeneration(st, themeId);
-            this.scene.start('Game');
+          nextGenerationFlow(this, st, {
+            beforeStart: () => {
+              if (!this.replay) markEndingSeen(st, this.summary, now());
+            },
+            onStarted: () => this.scene.start('Game'),
           }),
       }),
     );

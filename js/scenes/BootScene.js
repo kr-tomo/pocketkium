@@ -39,15 +39,16 @@ export class BootScene extends Phaser.Scene {
     this.load.setPath('./assets/');
     this.load.json('pokedex_slots', 'pokedex_slots.json');
     this.load.setPath(`./assets/${this.assetSetName}/`);
-    this.load.image('room_bg', 'room_bg.png');
-    this.load.image('field_bg', 'field_bg.png');
+    for (const t of Object.values(THEMES)) {
+      this.load.image(t.bg, `${t.bg}.png`);
+      this.load.atlas(t.atlas, `${t.atlas}.png`, `${t.atlas}.json`);
+    }
     this.load.image('minigame_bg', 'minigame_bg.png');
     this.load.image('pokedex_frame', 'pokedex_frame.png');
-    this.load.atlas('pet_room', 'pet_room.png', 'pet_room.json');
-    this.load.atlas('pet_field', 'pet_field.png', 'pet_field.json');
     this.load.atlas('items_ui', 'items_ui.png', 'items_ui.json');
     this.load.atlas('decor', 'decor.png', 'decor.json');
     this.load.atlas('growth_ui', 'growth_ui.png', 'growth_ui.json');
+    this.load.atlas('nameplate', 'nameplate.png', 'nameplate.json');
   }
 
   create() {
@@ -70,7 +71,7 @@ export class BootScene extends Phaser.Scene {
     this.makeStarTexture();
     this.makeBerryTexture();
     this.makeCoinTexture();
-    this.scene.start('ThemeSelect');
+    this.scene.start('Home');
   }
 
   makeStarTexture() {

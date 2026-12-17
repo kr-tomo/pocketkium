@@ -1,0 +1,113 @@
+{
+ "frames": {
+  "room": {
+   "frame": {
+    "x": 0,
+    "y": 0,
+    "w": 360,
+    "h": 315
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 360,
+    "h": 315
+   },
+   "sourceSize": {
+    "w": 360,
+    "h": 315
+   }
+  },
+  "field": {
+   "frame": {
+    "x": 362,
+    "y": 0,
+    "w": 397,
+    "h": 297
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 397,
+    "h": 297
+   },
+   "sourceSize": {
+    "w": 397,
+    "h": 297
+   }
+  },
+  "dino": {
+   "frame": {
+    "x": 761,
+    "y": 0,
+    "w": 435,
+    "h": 373
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 435,
+    "h": 373
+   },
+   "sourceSize": {
+    "w": 435,
+    "h": 373
+   }
+  },
+  "robot": {
+   "frame": {
+    "x": 1198,
+    "y": 0,
+    "w": 418,
+    "h": 240
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 418,
+    "h": 240
+   },
+   "sourceSize": {
+    "w": 418,
+    "h": 240
+   }
+  },
+  "bird": {
+   "frame": {
+    "x": 1618,
+    "y": 0,
+    "w": 406,
+    "h": 244
+   },
+   "rotated": false,
+   "trimmed": false,
+   "spriteSourceSize": {
+    "x": 0,
+    "y": 0,
+    "w": 406,
+    "h": 244
+   },
+   "sourceSize": {
+    "w": 406,
+    "h": 244
+   }
+  }
+ },
+ "meta": {
+  "app": "poketkium build_assets",
+  "size": {
+   "w": 2024,
+   "h": 373
+  },
+  "scale": "0.4775",
+  "image": "nameplate.png"
+ }
+}

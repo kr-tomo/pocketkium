@@ -10,6 +10,7 @@ import { MISSIONS } from '../rules/daily.js';
 import { GRADES, wealthTiers } from '../rules/legacy.js';
 import { WEATHER_NAME } from '../rules/events.js';
 import { josa } from '../rules/josa.js';
+import { DIFFICULTY_IDS } from '../rules/difficulty.js';
 
 /** 분당 변화량 → 시간당 정수 */
 const perHour = (v) => Math.round(v * 60 * 10) / 10;
@@ -58,7 +59,8 @@ export function buildHelp({ discovered = [], schedule = defaultSchedule() } = {}
   const adultCount = Object.keys(BRANCH_HINT).length;
   const totalDays = Math.round(Object.values(C.STAGE_MIN).reduce((a, m) => a + m, 0) / 1440);
   const tiers = wealthTiers(schedule);
-  const speciesTotal = DEX_ORDER.room.length + DEX_ORDER.field.length;
+  const speciesTotal = Object.values(DEX_ORDER).reduce((a, l) => a + l.length, 0);
+  const themeCount = Object.keys(THEMES).length;
 
   const categories = [
     {
@@ -74,7 +76,7 @@ export function buildHelp({ discovered = [], schedule = defaultSchedule() } = {}
             `알 → 아기 → 어린이 → 청소년 → 성체로 자라고, 약 ${totalDays}일째 아침에 엔딩을 봐요.`,
             `어떻게 돌봤는지에 따라 성격과 성체 모습(${adultCount}갈래)이 달라져요.`,
             '엔딩 뒤에는 계속 함께 지내거나, 코인을 물려준 다음 세대를 키울 수 있어요.',
-            `두 테마의 ${speciesTotal}종을 모두 모아 도감을 채워 보세요.`,
+            `${themeCount}개 테마의 ${speciesTotal}종을 모두 모아 도감을 채워 보세요.`,
           ],
         },
         {
@@ -82,7 +84,7 @@ export function buildHelp({ discovered = [], schedule = defaultSchedule() } = {}
           term: '테마',
           summary: '처음 시작할 때 함께 지낼 장소와 친구를 골라요',
           icon: sprite('room', 'ext_3'),
-          body: Object.values(THEMES).map((t) => `${t.name}: ${t.desc} 키워요.`).concat('한 번에 한 친구만 키울 수 있어요. 다른 테마는 새로 시작해서 고르면 돼요.'),
+          body: Object.values(THEMES).map((t) => `${t.name}: ${t.desc} 키워요.`).concat(`빈 자리에서 새 친구를 맞이할 때 골라요. 자리가 ${C.SLOTS}칸이라 여러 테마를 함께 키울 수 있어요.`),
         },
         {
           id: 'screen',
@@ -105,16 +107,52 @@ export function buildHelp({ discovered = [], schedule = defaultSchedule() } = {}
           icon: icon(ICONS.heart),
           body: [
             '돌볼 때마다, 그리고 몇 초마다 이 기기의 브라우저에 자동 저장돼요.',
-            '다시 열면 첫 화면의 "계속 키우기"로 이어서 할 수 있어요.',
+            '다시 열면 "우리 집" 에서 친구 카드를 눌러 이어서 할 수 있어요.',
             '브라우저 데이터를 지우거나 다른 기기에서 열면 기록이 없어요.',
           ],
         },
         {
+          id: 'friends',
+          term: '여러 친구 (우리 집)',
+          summary: `한 번에 ${C.SLOTS}마리까지 함께 키워요`,
+          icon: sprite('field', SPECIES.field_baby.scaleRef),
+          body: [
+            `첫 화면 "우리 집" 에 자리가 ${C.SLOTS}칸 있어요. 카드를 누르면 그 친구를 이어서 키워요.`,
+            '빈 자리를 누르면 테마 → 난이도 → 이름 순서로 골라 새 친구를 맞이해요.',
+            `이름은 한글 · 영문 · 숫자 ${C.NAME_MAX}글자까지 지을 수 있고, 나중에 바꿀 수 없어요. 육성 화면 왼쪽 위 팻말에 걸려요.`,
+            '코인 · 꾸미기 아이템 · 하루 과제 · 깜짝 이벤트는 친구마다 따로예요.',
+            '하루 일과(취침 · 기상 시각) · 도감 · 가족 앨범은 모두 함께 써요.',
+            '카드에는 이름, 단계, 엔딩까지 남은 날과 배고픔 · 행복 · 에너지 · 건강 막대가 보여요. 숫자 대신 색으로 알려 줘요 (초록 좋음 · 노랑 보통 · 빨강 부족).',
+            '가장 급한 것 하나는 말풍선으로 띄워요 (아파요 · 배고파요 · 치워 주세요 · 놀고 싶어요 · 졸려요).',
+            '다른 친구가 아프거나 엔딩이 열리면 육성 화면 위쪽에 "다른 친구가 기다려요" 가 떠요.',
+            '함께 키우는 친구가 가끔 손님으로 놀러 와요.',
+          ],
+        },
+        {
+          id: 'difficulty',
+          term: '난이도',
+          summary: '새 친구를 시작할 때 고르고, 바꿀 수 없어요',
+          icon: icon(ICONS.bolt),
+          body: [
+            ...DIFFICULTY_IDS.map((id) => {
+              const d = C.DIFFICULTY[id];
+              return `${d.name}: 스탯 감소 ×${d.decay} · 응가 ${d.poopMin}분 · 병 ${d.sickMin}분 · 케어 미스 ${d.mistakeMin}분 · 희귀 성체 케어 미스 ${d.rareMax}회 이하, 친밀도 Lv${d.rareBond}.`;
+            }),
+            '다른 도움말의 수치는 "보통" 기준이에요.',
+            '놀이 코인은 난이도와 관계없이 같아요. 어려움으로 엔딩을 보면 칭호 · 가족 앨범 · 도감에 ★ 이 붙어요.',
+            '다음 세대도 같은 난이도를 이어받아요. 다른 난이도는 빈 자리에서 새로 시작해요.',
+          ],
+        },
+        {
           id: 'reset',
-          term: '새로 시작',
-          summary: '지금 친구와 헤어지고 처음부터 다시 키워요',
+          term: '놓아주기 · 자리 옮기기',
+          summary: '카드 메뉴(···)에서 친구와 헤어지거나 자리를 바꿔요',
           icon: icon(ICONS.clean),
-          body: ['첫 화면의 "새로 시작"을 누르면 확인 후 지금 친구의 기록이 지워져요.', '그동안 발견한 도감 기록은 지워지지 않아요.'],
+          body: [
+            '놓아주기: 확인한 뒤 버튼을 2초 꾹 누르면 자리가 비어요. 그 가문의 코인 · 꾸미기 아이템은 사라져요.',
+            '놓아준 친구는 가족 앨범에 "놓아준 친구" 로 남고, 도감 기록도 남아요.',
+            '자리 옮기기: 다른 자리를 누르면 두 자리가 바뀌어요. 키우던 내용은 그대로예요.',
+          ],
         },
       ],
     },
@@ -336,6 +374,7 @@ export function buildHelp({ discovered = [], schedule = defaultSchedule() } = {}
           body: [
             `기본은 취침 ${formatMinute(C.DEFAULT_BED_MIN)}, 기상 ${formatMinute(C.DEFAULT_WAKE_MIN)}. 지금은 ${bed} ~ ${wake}예요.`,
             `육성 화면의 설정에서 ${C.SCHEDULE_STEP_MIN}분 단위로 바꿔요. 자정을 넘겨 자도 돼요.`,
+            '모든 친구가 같은 일과를 써요. 한 친구에서 바꾸면 다른 친구도 같이 바뀌어요.',
             `잠은 ${C.SLEEP_MIN_HOURS}~${C.SLEEP_MAX_HOURS}시간 사이로 정해요.`,
             '낮에만, 하루 한 번만 바꿀 수 있어요. 바꾼 뒤에도 지금이 낮이어야 해요.',
           ],
@@ -447,8 +486,8 @@ export function buildHelp({ discovered = [], schedule = defaultSchedule() } = {}
           summary: '엔딩 뒤에 새 알을 맞이해요',
           icon: sprite('room', 'base_0'),
           body: [
-            '엔딩 화면이나 첫 화면에서 "다음 세대" 를 고르면 지금 친구는 가족 앨범으로 가고, 새 알을 키워요.',
-            '테마는 새로 고를 수 있어요.',
+            '엔딩 화면이나 우리 집 카드 메뉴에서 "다음 세대" 를 고르면 지금 친구는 가족 앨범으로 가고, 같은 자리에서 새 알을 키워요.',
+            '테마는 새로 고를 수 있어요. 난이도는 그대로 이어져요. 새 알의 이름도 지어 줘요.',
             '코인은 모두 물려받아요. 놓인 꾸미기 아이템은 물려받지 않아요.',
             `부모 성체 갈래에 따라 작은 성향 하나를 물려받아요: ${BRANCH_NAME.care} → 행복 감소 ${Math.round(C.INHERIT.care.happinessDecay * 100)}%, ${BRANCH_NAME.wild} → 놀이 코인 +${Math.round(C.INHERIT.wild.coinBonus * 100)}%, ${BRANCH_NAME.rare} → 친밀도 오름 +${Math.round(C.INHERIT.rare.bondBonus * 100)}%.`,
           ],
@@ -468,7 +507,7 @@ export function buildHelp({ discovered = [], schedule = defaultSchedule() } = {}
           term: '가족 앨범',
           summary: '지난 세대 친구들의 기록',
           icon: { atlas: 'growth_ui', frame: 'heart_full' },
-          body: ['첫 화면의 "가족 앨범" 에서 볼 수 있어요.', '지난 세대 친구는 가끔 손님으로 놀러 와요.', '새로 시작해도 가족 앨범은 남아요.'],
+          body: ['우리 집의 "가족 앨범" 에서 가문별로 볼 수 있어요.', '지난 세대 친구는 가끔 손님으로 놀러 와요.', '놓아줘도 가족 앨범은 남아요.'],
         },
         ...Object.values(THEMES).map((t) => ({
           id: `species_${t.id}`,
@@ -667,9 +706,9 @@ export function buildHelp({ discovered = [], schedule = defaultSchedule() } = {}
         {
           id: 'dex_keep',
           term: '도감 기록',
-          summary: '새로 시작해도 도감은 남아요',
+          summary: '놓아주거나 다음 세대로 가도 도감은 남아요',
           icon: icon(ICONS.heart),
-          body: ['여러 번 새로 시작해서 다른 갈래와 다른 테마를 모아 보세요.', '브라우저 데이터를 지우면 도감도 함께 지워져요.'],
+          body: ['여러 자리에서, 여러 세대에 걸쳐 다른 갈래와 다른 테마를 모아 보세요.', '브라우저 데이터를 지우면 도감도 함께 지워져요.'],
         },
       ],
     },

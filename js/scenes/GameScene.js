@@ -9,16 +9,49 @@ import { DECOR_BY_ID, decorAt, decorFactor, buyDecor, removeDecor, effectLines }
 import { openShop } from '../ui/shop.js';
 import { josa, josaRo } from '../rules/josa.js';
 import { PHASE_NAME, formatMinute, sleepMinutes, scheduleProblem, phaseAt, currentTimeZone } from '../rules/daycycle.js';
-import { loadState, saveState, loadDex, mergeDex, loadFamily } from '../state.js';
+import { loadState, saveState, loadDex, mergeDex, loadFamily, loadHome, loadPet, loadDexHard } from '../state.js';
+import { difficultyName, DIFFICULTY_COLOR } from '../rules/difficulty.js';
+import { heightMarks, familyFrames, cairns, constellations, eggPattern } from '../rules/marks.js';
+import { drawEggPattern, MARK_COLOR } from '../ui/legacyDraw.js';
 import { STAGE_NAME, PERSONALITY_NAME, stageProgress } from '../rules/evolution.js';
 import { bondLevel } from '../rules/bond.js';
 import { ensureDay, MISSION_BY_ID } from '../rules/daily.js';
 import { activeEvents, handleEvent, WEATHER_NAME } from '../rules/events.js';
-import { displayName } from '../rules/legacy.js';
+import { displayName, petName } from '../rules/legacy.js';
+import { nameplate } from '../ui/nameplate.js';
 import { slotsOpen } from '../rules/decor.js';
 import { now } from '../clock.js';
 import { W, H, SCENE_H } from '../layout.js';
 import { setupCamera, text, panel, button, bar, toast, dim, fitInto, formatAge, notify } from '../ui/widgets.js';
+
+// 세대 흔적 자리 (논리 좌표, docs/REPORT-2026-12-17-여러-마리-난이도-세대.md ④)
+const LEGACY_POS = {
+  room: {
+    height: { x: 52, base: 380, k: 1.2 }, // 왼쪽 벽 모서리
+    frames: [{ x: 302, y: 146 }, { x: 327, y: 134 }, { x: 315, y: 184 }], // 창문 오른쪽 벽
+    photo: { x: 314, y: 156 },
+  },
+  field: {
+    height: { x: 351, base: 390, k: 0.3 }, // 오른쪽 울타리 앞 기둥
+    cairns: [{ x: 112, y: 305 }, { x: 134, y: 307 }, { x: 156, y: 305 }], // 왼쪽 덤불 옆
+  },
+  dino: {
+    height: { x: 336, base: 300, k: 0.6 }, // 오른쪽 야자수 줄기
+    cairns: [{ x: 96, y: 398 }, { x: 118, y: 400 }, { x: 140, y: 398 }], // 왼쪽 흙바닥
+  },
+  robot: {
+    height: { x: 346, base: 342, k: 0.3 }, // 기지 돔 벽
+    cairns: [{ x: 152, y: 368 }, { x: 174, y: 370 }, { x: 196, y: 368 }], // 크레이터 앞
+  },
+  bird: {
+    height: { x: 362, base: 360, k: 0.4 }, // 오른쪽 나무 줄기
+    cairns: [{ x: 352, y: 470 }, { x: 368, y: 472 }, { x: 384, y: 470 }], // 아래 바위 턱
+  },
+};
+// 밤하늘 하트 별자리: 별 7개 (왼쪽 위부터 시계 반대로), 완성되면 가운데 오목한 점까지 잇는다
+const HEART = [[-20, -14], [-36, 4], [-20, 24], [0, 42], [20, 24], [36, 4], [20, -14]];
+const HEART_DIP = [0, -2];
+const HEART_AT = [{ x: 225, y: 84, s: 1 }, { x: 110, y: 168, s: 0.8 }];
 
 const PANEL_Y = SCENE_H; // 522
 const PANEL_H = 90;
@@ -39,7 +72,7 @@ export class GameScene extends Phaser.Scene {
     setupCamera(this);
     this.state = loadState();
     if (!this.state) {
-      this.scene.start('ThemeSelect');
+      this.scene.start('Home');
       return;
     }
     this.theme = THEMES[this.state.theme];
@@ -85,6 +118,9 @@ export class GameScene extends Phaser.Scene {
         this.scene.start('Ending');
       });
     }
+    // 함께 키우는 다른 친구: 손님으로 오고, 돌봄이 필요하면 위쪽에 알린다
+    this.otherPets = [];
+    this.time.delayedCall(600, () => this.checkOtherPets());
     // 친밀도가 높으면 가끔 특별 동작
     this.time.addEvent({ delay: 22000, loop: true, callback: () => this.maybePose() });
 
@@ -136,33 +172,36 @@ export class GameScene extends Phaser.Scene {
       moon.fillTriangle(a.x, a.y, b.x, b.y, c.x, c.y);
     }
     this.nightDecor.add(moon);
+    const heartPts = (this.theme.heartAt || HEART_AT).flatMap((h) => HEART.map(([dx, dy]) => [h.x + dx * h.s, h.y + dy * h.s]));
     [[60, 120], [120, 90], [200, 140], [260, 80], [90, 200], [300, 190]].forEach(([x, y], i) => {
+      if (heartPts.some(([hx, hy]) => Math.hypot(hx - x, hy - y) < 24)) return; // 별자리 자리는 비운다
       const st = this.add.image(x, y, 'star').setDisplaySize(14, 14).setAlpha(0.8);
       this.tweens.add({ targets: st, alpha: 0.25, duration: 900 + i * 170, yoyo: true, repeat: -1 });
       this.nightDecor.add(st);
     });
 
-    // 상단 정보
-    this.nameText = text(this, 14, 16, '', 15, CSS.plum, { fontStyle: 'bold', backgroundColor: 'rgba(253,246,233,0.85)', padding: { x: 8, y: 4 } })
-      .setOrigin(0, 0.5)
-      .setDepth(30);
-    this.ageText = text(this, 14, 42, '', 12, CSS.plum, { backgroundColor: 'rgba(253,246,233,0.85)', padding: { x: 8, y: 3 } })
-      .setOrigin(0, 0.5)
-      .setDepth(30);
-    this.phaseText = text(this, 14, 68, '', 12, CSS.plum, { backgroundColor: 'rgba(253,246,233,0.85)', padding: { x: 8, y: 3 } })
-      .setOrigin(0, 0.5)
-      .setDepth(30);
+    this.buildLegacy();
+
+    // 상단 정보: 테마별 이름 팻말 + 그 아래 작은 정보 줄 (난이도 · 종 · 단계 · 나이 / 하루 일과 / 친밀도)
+    const PLATE_W = 112;
+    this.plate = nameplate(this, 6, 4, PLATE_W, this.theme.id, '').setDepth(30);
+    const top = Math.round(4 + this.plate.plateHeight + 12);
+    const chip = { backgroundColor: 'rgba(253,246,233,0.85)', padding: { x: 8, y: 3 } };
+    this.diffBadge = text(this, 12, top, '', 10, CSS.plum, { fontStyle: 'bold', padding: { x: 5, y: 2 } }).setOrigin(0, 0.5).setDepth(31);
+    this.ageText = text(this, 50, top, '', 11, CSS.plum, chip).setOrigin(0, 0.5).setDepth(30);
+    this.phaseText = text(this, 12, top + 24, '', 11, CSS.plum, chip).setOrigin(0, 0.5).setDepth(30);
     // 친밀도 하트 5칸
     this.hearts = [];
     for (let i = 0; i < 5; i++) {
-      const h = this.add.image(22 + i * 17, 92, 'growth_ui', 'heart_empty').setDepth(30);
+      const h = this.add.image(20 + i * 17, top + 48, 'growth_ui', 'heart_empty').setDepth(30);
       fitInto(h, 15, 15);
       this.hearts.push(h);
     }
-    this.bondText = text(this, 108, 92, '', 11, CSS.plum, { fontStyle: 'bold', backgroundColor: 'rgba(253,246,233,0.85)', padding: { x: 4, y: 1 } })
+    this.bondText = text(this, 106, top + 48, '', 11, CSS.plum, { fontStyle: 'bold', backgroundColor: 'rgba(253,246,233,0.85)', padding: { x: 4, y: 1 } })
       .setOrigin(0, 0.5)
       .setDepth(30);
-    this.badge = this.add.image(0, 16, 'growth_ui', 'badge').setDepth(31).setVisible(false);
+    // 엔딩 배지: 팻말 오른쪽
+    this.badge = this.add.image(6 + PLATE_W + 14, 4 + this.plate.plateHeight * 0.6, 'growth_ui', 'badge').setDepth(31).setVisible(false);
     fitInto(this.badge, 22, 22);
     this.homeBtn = button(this, W - 34, 26, 48, 36, { label: '홈', fill: PALETTE.cream, labelSize: 13, onTap: () => this.goHome() }).setDepth(30);
     this.dailyBtn = button(this, W - 206, 26, 52, 36, { label: '과제', fill: PALETTE.mint, labelSize: 13, onTap: () => this.openDaily() }).setDepth(30);
@@ -249,13 +288,15 @@ export class GameScene extends Phaser.Scene {
     this.coinText.setText(String(s.coins));
     this.poopText.setText(`${s.poopCount} / ${CONFIG.POOP_MAX}`);
     const sp = SPECIES[s.speciesId];
-    this.nameText.setText(`${displayName(s, sp.name)}${s.isSick ? ' · 아픔' : ''}`);
-    this.nameText.setScale(Math.min(1, 128 / Math.max(1, this.nameText.width)));
+    this.plate.setLabel(petName(s, sp.name));
+    const dif = s.difficulty || 'normal';
+    this.diffBadge.setText(difficultyName(dif)).setBackgroundColor(CSS[DIFFICULTY_COLOR[dif]]);
+    this.ageText.setX(this.diffBadge.x + this.diffBadge.width + 4);
     this.badge.setVisible(Boolean(s.endingDone));
-    this.badge.setX(14 + this.nameText.displayWidth + 12);
-    const gen = (s.generation || 1) > 1 ? `${s.generation}세대 · ` : '';
-    this.ageText.setText(`${gen}${STAGE_NAME[s.stage]} · ${formatAge(now() - s.createdAt)}째 · 케어미스 ${s.careMistakes}`);
-    this.ageText.setScale(Math.min(1, 136 / Math.max(1, this.ageText.width)));
+    // 세대 수는 글자로 쓰지 않는다 (방에 쌓인 흔적으로 느끼게)
+    const who = s.name ? `${displayName(s, sp.name)} · ` : '';
+    this.ageText.setText(`${who}${STAGE_NAME[s.stage]} · ${formatAge(now() - s.createdAt)}째 · 케어미스 ${s.careMistakes}${s.isSick ? ' · 아픔' : ''}`);
+    this.ageText.setScale(Math.min(1, (W - 20 - this.ageText.x) / Math.max(1, this.ageText.width)));
     const lv = bondLevel(s);
     this.hearts.forEach((h, i) => h.setFrame(i < lv ? 'heart_full' : 'heart_empty') && fitInto(h, 15, 15));
     this.bondText.setText(`Lv${lv}`);
@@ -292,6 +333,7 @@ export class GameScene extends Phaser.Scene {
     else if (s.isSick) anim = 'sick';
     this.playAnim(anim, true);
     this.eggWobble(s.stage === 'egg');
+    this.refreshEggPattern();
     this.petShadow.setSize(Math.min(120, sp.height * 0.7), 18);
     this.petShadow.setVisible(anim !== 'sleep');
   }
@@ -307,6 +349,142 @@ export class GameScene extends Phaser.Scene {
       this.busy = false;
       this.refreshPet();
     });
+  }
+
+  // ------------------------------------------------------------------ 세대 흔적 (A 키 · B 액자/돌탑 · C 별자리 · D 알 무늬)
+  buildLegacy() {
+    const legacy = this.state.legacy || [];
+    const pos = LEGACY_POS[this.state.theme];
+    this.legacyItems = [];
+    // D 알 무늬: 알 위에 겹쳐 그리고 update() 에서 알의 흔들림을 따라간다
+    this.eggMarks = this.add.graphics().setDepth(3.1).setVisible(false);
+    this.eggMarksKey = '';
+    if (!legacy.length || !pos) return;
+    // A 키 재기 자국: 그 세대 성체 키에 비례한 높이에 갈래 색 눈금
+    const g = this.add.graphics().setDepth(1);
+    heightMarks(legacy).forEach((m, i) => {
+      const sp = SPECIES[m.speciesId];
+      const y = Math.round(pos.height.base - (sp ? sp.height : 140) * pos.height.k);
+      const x = pos.height.x + (i % 2 ? 2 : -2);
+      g.fillStyle(PALETTE.plum, m.faded ? 0.18 : 0.55).fillRect(x - 8, y - 1, 16, 4);
+      g.fillStyle(MARK_COLOR[m.color], m.faded ? 0.35 : 1).fillRect(x - 7, y - 1, 14, 2);
+    });
+    this.legacyItems.push(g);
+    if (this.state.theme === 'room') this.drawFrames(legacy, pos);
+    else this.drawCairns(legacy, pos);
+    this.drawConstellations(legacy);
+  }
+
+  /** B 가족 액자: 3개까지 액자, 넘으면 큰 가족 사진 한 장 (실루엣이 줄지어 선다). 누르면 살짝 흔들린다 */
+  drawFrames(legacy, pos) {
+    const ff = familyFrames(legacy);
+    const make = (x, y, w, h) => {
+      const c = this.add.container(x, y).setDepth(1);
+      const g = this.add.graphics();
+      g.fillStyle(PALETTE.plum, 0.18).fillRect(-w / 2 + 1, -h / 2 + 2, w, h);
+      g.fillStyle(0xc89b6d, 1).fillRect(-w / 2, -h / 2, w, h);
+      g.lineStyle(1.5, PALETTE.plum, 1).strokeRect(-w / 2, -h / 2, w, h);
+      g.fillStyle(PALETTE.cream, 1).fillRect(-w / 2 + 3, -h / 2 + 3, w - 6, h - 6);
+      c.add(g);
+      c.setSize(w + 8, h + 8);
+      c.setInteractive(new Phaser.Geom.Rectangle(0, 0, w + 8, h + 8), Phaser.Geom.Rectangle.Contains);
+      c.on('pointerup', () => this.tweens.add({ targets: c, angle: { from: -6, to: 6 }, duration: 90, yoyo: true, repeat: 2, onComplete: () => c.setAngle(0) }));
+      this.legacyItems.push(c);
+      return c;
+    };
+    if (ff.mode === 'frames') {
+      ff.items.forEach((r, i) => {
+        const f = pos.frames[i];
+        const c = make(f.x, f.y, 22, 26);
+        const sp = SPECIES[r.speciesId];
+        if (!sp) return;
+        const img = this.add.image(0, 10, THEMES[r.theme].atlas, sp.scaleRef).setOrigin(0.5, 1);
+        fitInto(img, 15, 19);
+        c.add(img);
+      });
+      return;
+    }
+    const n = ff.items.length;
+    const w = Math.max(48, n * 8 + 10);
+    const c = make(pos.photo.x, pos.photo.y, w, 34);
+    ff.items.forEach((r, i) => {
+      const sp = SPECIES[r.speciesId];
+      if (!sp) return;
+      const img = this.add.image(-w / 2 + 8 + (i + 0.5) * ((w - 16) / n), 13, THEMES[r.theme].atlas, `${sp.scaleRef}_sil`).setOrigin(0.5, 1);
+      fitInto(img, (w - 16) / n + 3, 20 + (i % 2) * 2);
+      img.setAlpha(0.85);
+      c.add(img);
+    });
+  }
+
+  /** B 돌탑: 세대마다 갈래 색 돌 하나, 5개를 넘으면 옆에 새 탑 */
+  drawCairns(legacy, pos) {
+    const g = this.add.graphics().setDepth(1);
+    cairns(legacy).forEach((stones, t) => {
+      const base = pos.cairns[t];
+      let y = base.y;
+      stones.forEach((color, i) => {
+        const w = 16 - i * 2;
+        const h = 7;
+        g.fillStyle(PALETTE.plum, 1).fillEllipse(base.x, y - h / 2, w + 3, h + 3);
+        g.fillStyle(MARK_COLOR[color], 1).fillEllipse(base.x, y - h / 2, w, h);
+        g.fillStyle(PALETTE.white, 0.5).fillEllipse(base.x - w / 5, y - h / 2 - 1, w / 3, 2);
+        y -= h - 1;
+      });
+    });
+    this.legacyItems.push(g);
+  }
+
+  /** C 밤하늘 별자리: 지난 세대만큼 밝은 별이 이어지고, 7개가 모이면 하트가 완성된다 */
+  drawConstellations(legacy) {
+    const firstNight = (this.state.dayIndex || 0) === 0;
+    constellations(legacy).forEach((c, h) => {
+      if (!c.lit) return;
+      const at = (this.theme.heartAt || HEART_AT)[h];
+      const pts = HEART.map(([dx, dy]) => ({ x: at.x + dx * at.s, y: at.y + dy * at.s }));
+      const lines = this.add.graphics();
+      lines.lineStyle(1.5, PALETTE.lemon, 0.55);
+      for (let i = 1; i < c.lit; i++) lines.lineBetween(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y);
+      if (c.complete) {
+        const dip = { x: at.x + HEART_DIP[0] * at.s, y: at.y + HEART_DIP[1] * at.s };
+        lines.lineBetween(pts[6].x, pts[6].y, dip.x, dip.y);
+        lines.lineBetween(dip.x, dip.y, pts[0].x, pts[0].y);
+      }
+      this.nightDecor.add(lines);
+      const stars = pts.slice(0, c.lit).map((p, i) => {
+        const st = this.add.image(p.x, p.y, 'star').setDisplaySize(17, 17).setTint(0xfff3b0);
+        this.nightDecor.add(st);
+        // 새 세대의 첫날 밤: 가장 새로운 별이 천천히 밝아진다
+        const newest = firstNight && h * 7 + i === legacy.length - 1;
+        if (newest) {
+          st.setAlpha(0);
+          this.tweens.add({ targets: st, alpha: 1, duration: 4000, delay: 800 });
+        }
+        return st;
+      });
+      if (c.complete) this.tweens.add({ targets: [...stars, lines], alpha: 0.55, duration: 1400, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    });
+  }
+
+  /** D 알 무늬: 알일 때만 보인다 */
+  refreshEggPattern() {
+    const s = this.state;
+    const show = s.stage === 'egg' && (s.legacy || []).length > 0;
+    this.eggMarks.setVisible(show);
+    if (!show) return;
+    const key = `${this.pet.displayWidth.toFixed(1)}|${s.legacy.length}`;
+    if (key === this.eggMarksKey) return;
+    this.eggMarksKey = key;
+    drawEggPattern(this.eggMarks, eggPattern(s.legacy, s.lineageId), Math.abs(this.pet.displayWidth), this.pet.displayHeight);
+  }
+
+  update() {
+    if (this.eggMarks && this.eggMarks.visible) {
+      this.eggMarks.setPosition(this.pet.x, this.pet.y).setAngle(this.pet.angle);
+      // 부화 연출 중 알 프레임이 아니면 숨긴다
+      const egg = SPECIES[`${this.state.theme}_egg`];
+      this.eggMarks.setAlpha(this.pet.frame.name === egg.scaleRef ? 1 : 0);
+    }
   }
 
   eggWobble(on) {
@@ -562,11 +740,20 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  /** 손님: 가족 앨범의 지난 세대 친구, 없으면 다른 테마의 친구 */
+  /**
+   * 손님: 새 세대 첫날에는 부모. 그 밖에는 이 가문의 조상 · 함께 키우는 다른 친구 가운데 하나,
+   * 아무도 없으면 다른 테마의 친구
+   */
   visitorSpecies(ev) {
-    const other = this.state.theme === 'room' ? 'field' : 'room';
-    const fam = loadFamily().map((f) => ({ speciesId: f.speciesId, theme: f.theme, name: f.name }));
-    const list = fam.length ? fam : [`${other}_child`, `${other}_baby`].map((id) => ({ speciesId: id, theme: other, name: SPECIES[id].name }));
+    if (ev.data.parent && SPECIES[ev.data.speciesId]) {
+      return { speciesId: ev.data.speciesId, theme: ev.data.theme, name: ev.data.name || SPECIES[ev.data.speciesId].name, line: '잘 자라렴!' };
+    }
+    const others = Object.keys(THEMES).filter((t) => t !== this.state.theme);
+    const other = others[(ev.data.seed || 0) % others.length];
+    const ancestors = (this.state.legacy || []).map((r) => ({ speciesId: r.speciesId, theme: r.theme, name: r.name || (SPECIES[r.speciesId] ? SPECIES[r.speciesId].name : '') }));
+    const friends = (this.otherPets || []).map((o) => ({ speciesId: o.speciesId, theme: o.theme, name: o.name }));
+    const pool = [...ancestors, ...friends].filter((v) => SPECIES[v.speciesId]);
+    const list = pool.length ? pool : [`${other}_child`, `${other}_baby`].map((id) => ({ speciesId: id, theme: other, name: SPECIES[id].name }));
     return list[(ev.data.seed || 0) % list.length];
   }
 
@@ -574,12 +761,12 @@ export class GameScene extends Phaser.Scene {
     const v = this.visitorSpecies(ev);
     const theme = THEMES[v.theme];
     const sp = SPECIES[v.speciesId];
-    const pos = this.state.theme === 'room' ? { x: 322, y: 432 } : { x: 300, y: 424 };
+    const pos = this.theme.visitorPos;
     const img = this.add.sprite(pos.x, pos.y, theme.atlas, sp.scaleRef).setOrigin(0.5, 1).setDepth(4);
     fitInto(img, 90, 90);
     img.setFlipX(true);
     if (this.anims.exists(`${v.speciesId}:idle`)) img.play(`${v.speciesId}:idle`);
-    const bubble = text(this, pos.x, pos.y - img.displayHeight - 14, `${v.name}: 놀러 왔어!`, 11, CSS.plum, {
+    const bubble = text(this, pos.x, pos.y - img.displayHeight - 14, `${v.name}: ${v.line || '놀러 왔어!'}`, 11, CSS.plum, {
       backgroundColor: 'rgba(255,255,255,0.92)',
       padding: { x: 6, y: 3 },
     }).setDepth(25);
@@ -600,7 +787,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   drawGift(ev) {
-    const pos = this.state.theme === 'room' ? { x: 170, y: 505 } : { x: 160, y: 505 };
+    const pos = this.theme.giftPos;
     const img = this.add.image(pos.x, pos.y, 'growth_ui', 'gift').setOrigin(0.5, 1).setDepth(5);
     fitInto(img, 46, 46);
     img.setInteractive({ useHandCursor: true });
@@ -714,7 +901,7 @@ export class GameScene extends Phaser.Scene {
         button(this, W / 2 + 80, top + 520, 140, 48, { label: '다음 세대', fill: PALETTE.coral, labelSize: 13, onTap: () => {
           close();
           this.save();
-          this.scene.start('ThemeSelect', { nextGen: true });
+          this.scene.start('Home', { nextGen: true });
         } }).setDepth(D + 2),
       );
     } else {
@@ -879,10 +1066,10 @@ export class GameScene extends Phaser.Scene {
     const draft = { ...this.state.schedule };
     const step = CONFIG.SCHEDULE_STEP_MIN;
     items.push(dim(this, 0.55, close));
-    const top = 170;
-    items.push(panel(this, 24, top, W - 48, 400, PALETTE.cream).setDepth(501));
+    const top = 150;
+    items.push(panel(this, 24, top, W - 48, 470, PALETTE.cream).setDepth(501));
     items.push(text(this, W / 2, top + 32, '하루 일과 설정', 19, CSS.plum, { fontStyle: 'bold' }).setDepth(502));
-    items.push(text(this, W / 2, top + 60, '밤에는 친구도 자요. 내 생활에 맞게 정해 주세요', 12, CSS.plum).setDepth(502).setAlpha(0.75));
+    items.push(text(this, W / 2, top + 60, '모든 친구가 함께 써요. 밤에는 친구도 자요', 12, CSS.plum).setDepth(502).setAlpha(0.75));
 
     const row = (label, key, y) => {
       items.push(text(this, 52, y, label, 16, CSS.plum, { fontStyle: 'bold', align: 'left' }).setOrigin(0, 0.5).setDepth(502));
@@ -911,14 +1098,24 @@ export class GameScene extends Phaser.Scene {
       info.setColor(problem ? CSS.coralDark : CSS.plum);
     };
     update();
+    // 이 친구: 난이도 (시작할 때 고르고 바꿀 수 없다)
+    const dif = this.state.difficulty || 'normal';
+    const dg = this.add.graphics().setDepth(501);
+    dg.lineStyle(1, PALETTE.plum, 0.25).lineBetween(44, top + 304, W - 44, top + 304);
+    items.push(dg);
     items.push(
-      button(this, W / 2 - 112, top + 338, 96, 48, { label: '도움말', fill: PALETTE.mint, labelSize: 14, onTap: () => {
+      text(this, 52, top + 330, '이 친구 · 난이도', 15, CSS.plum, { fontStyle: 'bold', align: 'left' }).setOrigin(0, 0.5).setDepth(502),
+      text(this, W - 52, top + 330, `${difficultyName(dif)} 🔒`, 15, CSS.plum, { fontStyle: 'bold', backgroundColor: CSS[DIFFICULTY_COLOR[dif]], padding: { x: 8, y: 3 } }).setOrigin(1, 0.5).setDepth(502),
+      text(this, W / 2, top + 360, '난이도는 바꿀 수 없어요. 다음 세대도 같은 난이도예요', 11, CSS.plum).setDepth(502).setAlpha(0.65),
+    );
+    items.push(
+      button(this, W / 2 - 112, top + 412, 96, 48, { label: '도움말', fill: PALETTE.mint, labelSize: 14, onTap: () => {
         close();
         this.save();
         this.scene.start('Help', { returnTo: 'Game', tab: 'time' });
       } }).setDepth(502),
-      button(this, W / 2, top + 338, 96, 48, { label: '취소', fill: PALETTE.creamDark, labelSize: 14, onTap: close }).setDepth(502),
-      button(this, W / 2 + 112, top + 338, 96, 48, { label: '저장', fill: PALETTE.coral, labelSize: 14, onTap: () => {
+      button(this, W / 2, top + 412, 96, 48, { label: '취소', fill: PALETTE.creamDark, labelSize: 14, onTap: close }).setDepth(502),
+      button(this, W / 2 + 112, top + 412, 96, 48, { label: '저장', fill: PALETTE.coral, labelSize: 14, onTap: () => {
         const r = care.setSchedule(this.state, draft, now());
         toast(this, r.message, 700);
         if (r.ok) {
@@ -930,10 +1127,40 @@ export class GameScene extends Phaser.Scene {
     );
   }
 
+  checkOtherPets() {
+    if (!this.state) return;
+    const home = loadHome();
+    const t = now();
+    this.otherPets = [];
+    let waiting = 0;
+    home.slots.forEach((id) => {
+      if (!id || id === this.state.lineageId) return;
+      const pet = loadPet(id, home);
+      if (!pet) return;
+      simulate(pet, t); // 복사본이 아니라 방금 불러온 것이라 저장하지 않으면 그대로다
+      this.otherPets.push({ speciesId: pet.speciesId, theme: pet.theme, name: petName(pet, SPECIES[pet.speciesId].name) });
+      const needs = pet.isSick || (pet.stage !== 'egg' && pet.hunger < CONFIG.LOW_STAT) || pet.poopCount >= 3 || (pet.ending && !pet.ending.seen && !pet.endingDone);
+      if (needs) waiting += 1;
+    });
+    if (this.waitChip) this.waitChip.destroy();
+    this.waitChip = null;
+    if (!waiting) return;
+    this.waitChip = text(this, W - 14, 60, `다른 친구가 기다려요 ${waiting > 1 ? `(${waiting})` : ''} ▸`, 11, CSS.plum, {
+      fontStyle: 'bold',
+      backgroundColor: 'rgba(255,243,176,0.95)',
+      padding: { x: 7, y: 4 },
+    })
+      .setOrigin(1, 0.5)
+      .setDepth(30)
+      .setInteractive({ useHandCursor: true });
+    this.waitChip.on('pointerup', () => this.goHome());
+    this.tweens.add({ targets: this.waitChip, alpha: 0.6, duration: 900, yoyo: true, repeat: -1 });
+  }
+
   goHome() {
     if (this.overlayOpen) return;
     this.save();
-    this.scene.start('ThemeSelect');
+    this.scene.start('Home');
   }
 
   // ------------------------------------------------------------------ 이벤트
@@ -1049,10 +1276,11 @@ export class GameScene extends Phaser.Scene {
     this.overlayOpen = true;
     mergeDex(this.state.discoveredIds);
     const discovered = new Set(loadDex());
+    const hardDex = new Set(loadDexHard());
     const items = [];
     // 쪽: 테마마다 "자라는 모습" 과 "성체" 두 쪽
     const PAGES = [];
-    for (const t of [this.state.theme, this.state.theme === 'room' ? 'field' : 'room']) PAGES.push({ theme: t, part: 'grow' }, { theme: t, part: 'adult' });
+    for (const t of [this.state.theme, ...Object.keys(THEMES).filter((x) => x !== this.state.theme)]) PAGES.push({ theme: t, part: 'grow' }, { theme: t, part: 'adult' });
     let pageIdx = 0;
     const family = loadFamily();
     const close = () => {
@@ -1096,7 +1324,7 @@ export class GameScene extends Phaser.Scene {
           const img = this.add.image(cx, cy - 8, theme.atlas, known ? sp.scaleRef : `${sp.scaleRef}_sil`).setDepth(502);
           fitInto(img, sw - 20, sh - 36);
           if (!known) img.setAlpha(0.8);
-          const label = known ? sp.name : '???';
+          const label = known ? `${sp.name}${hardDex.has(id) ? ' ★' : ''}` : '???';
           pageItems.push(img, text(this, cx, cy + sh / 2 - 12, label, 11, CSS.plum, { fontStyle: 'bold' }).setDepth(502));
           if (!known && id.includes('adult')) {
             const branch = id.split('_').pop();

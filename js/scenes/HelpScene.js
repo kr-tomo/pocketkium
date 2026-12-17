@@ -27,7 +27,7 @@ export class HelpScene extends Phaser.Scene {
   }
 
   init(data) {
-    this.returnTo = (data && data.returnTo) || 'ThemeSelect';
+    this.returnTo = (data && data.returnTo) || 'Home';
     this.startTab = (data && data.tab) || 'basics';
   }
 

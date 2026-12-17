@@ -1,6 +1,6 @@
 import Phaser from '../vendor/phaser-4.2.1.esm.min.js';
 import { BootScene } from './scenes/BootScene.js';
-import { ThemeSelectScene } from './scenes/ThemeSelectScene.js';
+import { HomeScene } from './scenes/HomeScene.js';
 import { GameScene } from './scenes/GameScene.js';
 import { StarCatchScene } from './scenes/minigames/StarCatchScene.js';
 import { FoodCatchScene } from './scenes/minigames/FoodCatchScene.js';
@@ -73,7 +73,7 @@ const game = new Phaser.Game({
     zoom: 1 / DPR,
   },
   input: { activePointers: 2 },
-  scene: [BootScene, ThemeSelectScene, GameScene, HelpScene, EndingScene, StarCatchScene, FoodCatchScene, MemoryCardScene, BallBounceScene],
+  scene: [BootScene, HomeScene, GameScene, HelpScene, EndingScene, StarCatchScene, FoodCatchScene, MemoryCardScene, BallBounceScene],
 });
 
 // 화면 크기가 바뀌면 캔버스 해상도와 모든 씬의 카메라를 다시 맞춘다

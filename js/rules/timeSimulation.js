@@ -7,6 +7,7 @@ import { addBond } from './bond.js';
 import { newDay, track } from './daily.js';
 import { planDay, tickEvents } from './events.js';
 import { adultComplete } from './evolution.js';
+import { difficultyOf } from './difficulty.js';
 
 const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
 
@@ -110,15 +111,16 @@ function tick(state, tickAt, events) {
   const night = phase === 'night';
   const judged = phase === 'day' || phase === 'evening'; // 밤·아침에는 케어 미스를 세지 않는다
   const mods = rateModifiers(state); // 꾸미기 아이템 · 날씨 · 물려받은 성향
+  const dif = difficultyOf(state); // 난이도 배율은 ±20% 상한과 따로 곱한다
 
   if (!isEgg) {
-    state.hunger = clamp(state.hunger - withDecor(mods, 'hungerDecay', CONFIG.HUNGER_DECAY) * (night ? CONFIG.NIGHT_HUNGER_RATE : 1));
+    state.hunger = clamp(state.hunger - withDecor(mods, 'hungerDecay', CONFIG.HUNGER_DECAY) * dif.decay * (night ? CONFIG.NIGHT_HUNGER_RATE : 1));
 
     if (!night) {
       let hd = CONFIG.HAPPINESS_DECAY;
       if (state.poopCount >= 3) hd += CONFIG.HAPPINESS_DECAY_DIRTY;
       if (state.isSick) hd += CONFIG.HAPPINESS_DECAY_SICK;
-      state.happiness = clamp(state.happiness - withDecor(mods, 'happinessDecay', hd));
+      state.happiness = clamp(state.happiness - withDecor(mods, 'happinessDecay', hd) * dif.decay);
     }
 
     if (night) {
@@ -126,7 +128,7 @@ function tick(state, tickAt, events) {
       if (!state.isLightOn) state.energy = clamp(state.energy + CONFIG.ENERGY_RECOVER_LIGHT_OFF);
     } else if (state.isLightOn) {
       const rate = phase === 'evening' ? CONFIG.EVENING_ENERGY_RATE : 1;
-      state.energy = clamp(state.energy - withDecor(mods, 'energyDecay', CONFIG.ENERGY_DECAY_LIGHT_ON) * rate);
+      state.energy = clamp(state.energy - withDecor(mods, 'energyDecay', CONFIG.ENERGY_DECAY_LIGHT_ON) * rate * dif.decay);
     } else {
       state.energy = clamp(state.energy + CONFIG.ENERGY_RECOVER_LIGHT_OFF); // 낮잠
     }
@@ -141,7 +143,7 @@ function tick(state, tickAt, events) {
     // 배설물: 어느 정도 먹은 상태에서만 쌓인다. 밤에는 멈춘다.
     if (!night && state.hunger > 10 && state.poopCount < CONFIG.POOP_MAX) {
       t.poop += 1;
-      if (t.poop >= Math.round(withDecor(mods, 'poopInterval', CONFIG.POOP_INTERVAL_MIN))) {
+      if (t.poop >= Math.round(withDecor(mods, 'poopInterval', dif.poopMin))) {
         t.poop = 0;
         state.poopCount += 1;
         events.push({ type: 'poop', count: state.poopCount });
@@ -152,7 +154,7 @@ function tick(state, tickAt, events) {
     if (!night && !state.isSick) {
       const risky = state.health < CONFIG.SICK_HEALTH_THRESHOLD || state.poopCount >= CONFIG.POOP_MAX;
       t.sick = risky ? t.sick + 1 : 0;
-      if (t.sick >= Math.round(withDecor(mods, 'sickDelay', CONFIG.SICK_AFTER_MIN))) {
+      if (t.sick >= Math.round(withDecor(mods, 'sickDelay', dif.sickMin))) {
         t.sick = 0;
         state.isSick = true;
         events.push({ type: 'sick' });
@@ -174,7 +176,7 @@ function tick(state, tickAt, events) {
           continue;
         }
         t.mistake[key] += 1;
-        if (t.mistake[key] >= CONFIG.MISTAKE_AFTER_MIN) {
+        if (t.mistake[key] >= dif.mistakeMin) {
           t.mistake[key] = 0;
           state.careMistakes += 1;
           if (state.period) state.period.mistakes += 1;
