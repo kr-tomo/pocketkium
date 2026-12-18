@@ -338,6 +338,42 @@ export class GameScene extends Phaser.Scene {
     this.petShadow.setVisible(anim !== 'sleep');
   }
 
+  /**
+   * 먹는 모습: 고른 음식(주먹밥 · 컵케이크)을 입 앞에 놓고 한 입씩 베어 문다 (4단계 그림, BootScene).
+   * 모든 펫이 같은 방식이라, 펫 그림에는 음식을 그리지 않는다.
+   */
+  feedFx(kind, ms) {
+    const h = this.pet.displayHeight;
+    const w = Math.abs(this.pet.displayWidth);
+    const size = Phaser.Math.Clamp(h * 0.3, 26, 44);
+    const x = this.pet.x + w * 0.2;
+    const y = this.theme.petPos.y - h * 0.42;
+    const food = this.add.image(x, y, `food_${kind}_0`).setDepth(4);
+    const scale = size / food.height;
+    food.setScale(0.01);
+    this.tweens.add({ targets: food, scale, duration: 180, ease: 'Back.easeOut' });
+    this.tweens.add({ targets: food, y: y - 3, duration: 260, yoyo: true, repeat: -1, delay: 200 });
+    const crumbColor = kind === 'snack' ? [0xf6b3c3, 0xb98563] : [0xffffff, 0x4b5b45];
+    const crumbs = (n) => {
+      for (let i = 0; i < n; i++) {
+        const c = this.add.rectangle(food.x + (Math.random() - 0.3) * size * 0.6, food.y, 4, 4, crumbColor[i % 2]).setDepth(5);
+        c.setStrokeStyle(1, PALETTE.plum);
+        this.tweens.add({ targets: c, y: this.theme.petPos.y - 2, x: c.x + (Math.random() - 0.5) * 24, duration: 420 + Math.random() * 200, ease: 'Quad.easeIn', onComplete: () => this.tweens.add({ targets: c, alpha: 0, duration: 250, onComplete: () => c.destroy() }) });
+      }
+    };
+    [1, 2, 3].forEach((k) => {
+      this.time.delayedCall(ms * (0.12 + k * 0.22), () => {
+        if (!food.active) return;
+        food.setTexture(`food_${kind}_${k}`);
+        crumbs(2 + k);
+      });
+    });
+    this.time.delayedCall(ms * 0.9, () => {
+      crumbs(3);
+      this.tweens.add({ targets: food, scale: 0, alpha: 0, duration: 160, onComplete: () => food.destroy() });
+    });
+  }
+
   /** 친밀도가 높으면 가끔 특별 동작 (책 읽기·신나는 춤) */
   maybePose() {
     const s = this.state;
@@ -510,10 +546,13 @@ export class GameScene extends Phaser.Scene {
    * 일회성 애니메이션 후 기본 상태로 복귀.
    * 종에 그 동작 프레임이 없으면(테마 1 의 점프·먹기) 움직임으로 대신 보여 준다.
    */
-  oneShot(anim, ms) {
+  oneShot(anim, ms, opts = {}) {
     this.busy = true;
-    const hasFrames = this.anims.exists(`${this.state.speciesId}:${anim}`);
-    if (hasFrames) this.playAnim(anim);
+    const key = `${this.state.speciesId}:${anim}`;
+    const hasFrames = this.anims.exists(key);
+    // 먹기는 음식을 다 먹을 때까지 오물오물을 되풀이한다
+    if (hasFrames) anim === 'eat' ? this.pet.play({ key, repeat: -1 }) : this.playAnim(anim);
+    if (anim === 'eat' && opts.food) this.feedFx(opts.food, ms);
     const baseY = this.theme.petPos.y;
     if (anim === 'jump') {
       this.tweens.add({ targets: this.pet, y: baseY - 24, duration: 200, yoyo: true, ease: 'Quad.easeOut', onComplete: () => this.pet.setY(baseY) });
@@ -588,12 +627,12 @@ export class GameScene extends Phaser.Scene {
   }
 
   // ------------------------------------------------------------------ 액션
-  doAction(fn, anim = null, ms = 0) {
+  doAction(fn, anim = null, ms = 0, opts = {}) {
     if (this.overlayOpen) return;
     const r = fn(this.state);
     notify(this, r.message);
     this.handleEvents(r.events || [], false);
-    if (r.ok && anim) this.oneShot(anim, ms);
+    if (r.ok && anim) this.oneShot(anim, ms, opts);
     this.refreshHud();
     this.refreshPet();
     this.save();
@@ -611,18 +650,18 @@ export class GameScene extends Phaser.Scene {
     items.push(dim(this, 0.35, close));
     items.push(panel(this, 30, 330, W - 60, 170, PALETTE.cream).setDepth(501));
     items.push(text(this, W / 2, 356, '무엇을 줄까요?', 17, CSS.plum, { fontStyle: 'bold' }).setDepth(502));
-    const pick = (fn) => {
+    const pick = (fn, food) => {
       close();
-      this.doAction(fn, 'eat', 1600);
+      this.doAction(fn, 'eat', 1800, { food });
     };
     items.push(
-      button(this, W / 2 - 75, 430, 130, 100, { icon: ICONS.meal, iconSize: 48, label: '주먹밥 (무료)', onTap: () => pick(care.feedMeal) }).setDepth(502),
+      button(this, W / 2 - 75, 430, 130, 100, { icon: ICONS.meal, iconSize: 48, label: '주먹밥 (무료)', onTap: () => pick(care.feedMeal, 'meal') }).setDepth(502),
       button(this, W / 2 + 75, 430, 130, 100, {
         icon: ICONS.snack,
         iconSize: 48,
         label: `컵케이크 (${CONFIG.SNACK_COST}코인)`,
         fill: PALETTE.lemon,
-        onTap: () => pick(care.feedSnack),
+        onTap: () => pick(care.feedSnack, 'snack'),
       }).setDepth(502),
     );
   }

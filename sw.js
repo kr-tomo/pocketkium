@@ -1,5 +1,5 @@
 // 오프라인 캐싱용 Service Worker. 배포 시 CACHE_VERSION 을 올리면 이전 캐시를 버린다.
-const CACHE_VERSION = 'poketkium-v3';
+const CACHE_VERSION = 'poketkium-v4';
 // 앱 셸(코드)만 설치 때 미리 받는다. 이미지 에셋은 해상도 세트(s1/s15/s2/s3) 중 기기에 맞는 것만
 // 처음 불러올 때 아래 fetch 핸들러가 캐시에 넣는다. 네 세트를 모두 받지 않기 위해서다.
 const APP_SHELL = [

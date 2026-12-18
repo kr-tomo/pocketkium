@@ -1,6 +1,6 @@
 import Phaser from '../../vendor/phaser-4.2.1.esm.min.js';
 import { PALETTE, CSS } from '../data/palette.js';
-import { SPECIES, THEMES } from '../data/species.js';
+import { SPECIES, THEMES, ICONS } from '../data/species.js';
 import { W, H, assetSet, ASSET_SETS } from '../layout.js';
 import { setupCamera, text } from '../ui/widgets.js';
 
@@ -71,7 +71,42 @@ export class BootScene extends Phaser.Scene {
     this.makeStarTexture();
     this.makeBerryTexture();
     this.makeCoinTexture();
+    this.makeFoodTextures();
     this.scene.start('Home');
+  }
+
+  /**
+   * 먹을 때 입 앞에 놓는 음식: 아이콘 그림에서 한 입씩 베어 낸 4단계 (food_<meal|snack>_0~3).
+   * 베어 낸 자리는 작은 원 세 개를 이어 이빨 자국처럼 둥글게 판다.
+   */
+  makeFoodTextures() {
+    const BITES = [
+      [],
+      [[0.86, 0.18, 0.26]],
+      [[0.86, 0.18, 0.26], [0.88, 0.58, 0.26]],
+      [[0.86, 0.18, 0.26], [0.88, 0.58, 0.26], [0.46, 0.2, 0.3], [0.5, 0.62, 0.24]],
+    ];
+    for (const [kind, frameName] of [['meal', ICONS.meal], ['snack', ICONS.snack]]) {
+      const f = this.textures.getFrame('items_ui', frameName);
+      const w = f.cutWidth;
+      const h = f.cutHeight;
+      BITES.forEach((bites, k) => {
+        const tex = this.textures.createCanvas(`food_${kind}_${k}`, w, h);
+        const ctx = tex.getContext();
+        ctx.drawImage(f.source.image, f.cutX, f.cutY, w, h, 0, 0, w, h);
+        ctx.globalCompositeOperation = 'destination-out';
+        for (const [bx, by, br] of bites) {
+          const r = br * w;
+          for (const d of [-0.55, 0, 0.55]) {
+            ctx.beginPath();
+            ctx.arc(bx * w, by * h + d * r, r * 0.62, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.globalCompositeOperation = 'source-over';
+        tex.refresh();
+      });
+    }
   }
 
   makeStarTexture() {

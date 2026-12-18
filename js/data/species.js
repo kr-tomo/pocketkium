@@ -98,11 +98,18 @@ export const THEMES = {
   },
 };
 
+/** 테마 1 · 2 의 단계별 점프 · 먹기 · 잠 · 아픔 (tools/motion_drafts.py) */
+function derived(stage) {
+  const pair = (a) => [`${stage}_${a}_0`, `${stage}_${a}_1`];
+  return { jump: pair('jump'), eat: pair('eat'), sleep: pair('sleep'), sick: pair('sick') };
+}
+
 /** 새 테마 3종의 단계 · 동작 프레임 (tools/theme_pets.py 이름 규칙: <단계>_<동작>[_b]) */
 function sheetSpecies(theme, names) {
   const st = (stage, height, anims) => ({ name: names[stage], height, scaleRef: `${stage}_idle`, anims });
   const two = (stage, a) => [`${stage}_${a}`, `${stage}_${a}_b`];
-  const adult = (b) => st(b, 165, { idle: two(b, 'idle'), sleep: [`${b}_sleep`], sick: [`${b}_sick`] });
+  const adult = (b) =>
+    st(b, 165, { idle: two(b, 'idle'), jump: [`${b}_jump`, `${b}_idle`], eat: [`${b}_eat`, `${b}_idle`], sleep: two(b, 'sleep'), sick: two(b, 'sick') });
   return {
     [`${theme}_egg`]: st('egg', 96, { idle: ['egg_idle'], hatch: ['egg_h0', 'egg_h1', 'egg_h2'] }),
     [`${theme}_baby`]: st('baby', 96, {
@@ -120,7 +127,14 @@ function sheetSpecies(theme, names) {
       sleep: two('child', 'sleep'),
       sick: two('child', 'sick'),
     }),
-    [`${theme}_teen`]: st('teen', 142, { idle: two('teen', 'idle'), pose: two('teen', 'pose'), sleep: two('teen', 'sleep'), sick: two('teen', 'sick') }),
+    [`${theme}_teen`]: st('teen', 142, {
+      idle: two('teen', 'idle'),
+      pose: two('teen', 'pose'),
+      jump: ['teen_jump', 'teen_idle'],
+      eat: ['teen_eat', 'teen_idle'],
+      sleep: two('teen', 'sleep'),
+      sick: two('teen', 'sick'),
+    }),
     [`${theme}_adult_care`]: adult('care'),
     [`${theme}_adult_wild`]: adult('wild'),
     [`${theme}_adult_rare`]: adult('rare'),
@@ -139,38 +153,28 @@ const SHEET_NAMES = {
  * height 는 논리 픽셀 기준 표시 높이. scaleRef 프레임의 높이가 height 가 되도록 스케일을 맞춘다.
  */
 export const SPECIES = {
-  // 테마 1 (여우 스타일). 점프·먹기는 초안 프레임(docs/assets/growth-drafts), 없으면 GameScene 이 움직임으로 대신한다.
-  // pose: 친밀도가 BOND_POSE_LEVEL 이상이면 가끔 보여 주는 특별 동작
+  // 테마 1 · 2: 모든 단계가 대기 · 점프 · 먹기 · 잠 · 아픔을 갖는다 (v4).
+  // <단계>_<동작>_<번호> 프레임은 tools/motion_drafts.py 가 그 단계 대기 그림에서 만든 초안 (먹기는 음식 없이, 잠은 감은 눈).
+  // 음식은 GameScene 이 입 앞에 그리고 한 입씩 베어 문다. pose: 친밀도가 BOND_POSE_LEVEL 이상이면 가끔 보여 주는 특별 동작
   room_egg: { name: '말랑 알', height: 96, scaleRef: 'base_0', anims: { idle: ['base_0'], hatch: ['hatch_0', 'hatch_1', 'hatch_2'] } },
   room_baby: {
     name: '말랑이',
     height: 96,
     scaleRef: 'ext_3',
     // 대기: 숨쉬기 + 두리번 (look_* 은 좌우 반전 초안)
-    anims: { idle: ['ext_3', 'ext_7', 'ext_3', 'ext_7', 'look_0', 'look_1'], jump: ['jump_0', 'jump_1'], eat: ['eat_0', 'eat_1'], sleep: ['ext_0', 'ext_4'], sick: ['ext_1', 'ext_5'] },
-  },
-  room_child: {
-    name: '꼬마 말랑이',
-    height: 116,
-    scaleRef: 'child_0',
     anims: {
-      idle: ['child_0', 'child_1'],
-      pose: ['ext_2', 'ext_6'], // 책 읽기
+      idle: ['ext_3', 'ext_7', 'ext_3', 'ext_7', 'look_0', 'look_1'],
       jump: ['jump_0', 'jump_1'],
-      eat: ['eat_0', 'eat_1'],
+      eat: ['baby_eat_0', 'baby_eat_1'],
       sleep: ['ext_0', 'ext_4'],
       sick: ['ext_1', 'ext_5'],
     },
   },
-  room_teen: {
-    name: '포근 말랑이',
-    height: 128,
-    scaleRef: 'ext_8',
-    anims: { idle: ['ext_8', 'ext_12'], pose: ['ext_2', 'ext_6'], sleep: ['ext_0', 'ext_4'], sick: ['ext_1', 'ext_5'] },
-  },
-  room_adult_care: { name: '왕관 보송이', height: 150, scaleRef: 'ext_10', anims: { idle: ['ext_10', 'ext_14'], sleep: ['ext_10'], sick: ['ext_14'] } },
-  room_adult_wild: { name: '박쥐 장난꾸러기', height: 150, scaleRef: 'ext_9', anims: { idle: ['ext_9', 'ext_13'], sleep: ['ext_9'], sick: ['ext_13'] } },
-  room_adult_rare: { name: '여우꼬리', height: 130, scaleRef: 'ext_11', anims: { idle: ['ext_11', 'ext_15'], sleep: ['ext_11'], sick: ['ext_15'] } },
+  room_child: { name: '꼬마 말랑이', height: 116, scaleRef: 'child_0', anims: { idle: ['child_0', 'child_1'], pose: ['ext_2', 'ext_6'], ...derived('child') } }, // pose: 책 읽기
+  room_teen: { name: '포근 말랑이', height: 128, scaleRef: 'ext_8', anims: { idle: ['ext_8', 'ext_12'], pose: ['ext_2', 'ext_6'], ...derived('teen') } },
+  room_adult_care: { name: '왕관 보송이', height: 150, scaleRef: 'ext_10', anims: { idle: ['ext_10', 'ext_14'], ...derived('care') } },
+  room_adult_wild: { name: '박쥐 장난꾸러기', height: 150, scaleRef: 'ext_9', anims: { idle: ['ext_9', 'ext_13'], ...derived('wild') } },
+  room_adult_rare: { name: '여우꼬리', height: 130, scaleRef: 'ext_11', anims: { idle: ['ext_11', 'ext_15'], ...derived('rare') } },
 
   // 테마 2 (불꽃). 어린이는 새싹 잎사귀 초안, 희귀 성체는 색 변이 초안(B안)
   field_egg: { name: '불꽃 알', height: 96, scaleRef: 'base_0', anims: { idle: ['base_0'], hatch: ['base_1', 'base_2', 'base_3'] } },
@@ -181,33 +185,16 @@ export const SPECIES = {
     anims: {
       idle: ['base_4', 'base_5', 'base_6', 'base_7', 'base_4', 'ext_0'],
       jump: ['base_8', 'base_9'],
-      eat: ['base_10', 'base_11'],
+      eat: ['baby_eat_0', 'baby_eat_1'],
       sleep: ['ext_1', 'sleep_1'],
       sick: ['ext_2', 'ext_3'],
     },
   },
-  field_child: {
-    name: '새싹 불꽃이',
-    height: 130,
-    scaleRef: 'child_0',
-    anims: {
-      idle: ['child_0', 'child_1'],
-      pose: ['base_9', 'base_8'], // 신나는 춤
-      jump: ['base_8', 'base_9'],
-      eat: ['base_10', 'base_11'],
-      sleep: ['ext_1', 'sleep_1'],
-      sick: ['ext_2', 'ext_3'],
-    },
-  },
-  field_teen: {
-    name: '뿔불꽃',
-    height: 150,
-    scaleRef: 'ext_4',
-    anims: { idle: ['ext_4', 'ext_5'], pose: ['pose_0', 'pose_1'], sleep: ['ext_1', 'sleep_1'], sick: ['ext_2', 'ext_3'] }, // pose: 불꽃 자랑 (초안)
-  },
-  field_adult_care: { name: '화염 드래곤', height: 175, scaleRef: 'ext_6', anims: { idle: ['ext_6', 'ext_7'], sleep: ['ext_6'], sick: ['ext_7'] } },
-  field_adult_wild: { name: '불뿜는 용', height: 165, scaleRef: 'ext_8', anims: { idle: ['ext_8', 'wild_1'], sleep: ['ext_8'], sick: ['wild_1'] } },
-  field_adult_rare: { name: '푸른 불꽃룡', height: 175, scaleRef: 'rare_0', anims: { idle: ['rare_0', 'rare_1'], sleep: ['rare_0'], sick: ['rare_1'] } },
+  field_child: { name: '새싹 불꽃이', height: 130, scaleRef: 'child_0', anims: { idle: ['child_0', 'child_1'], pose: ['base_9', 'base_8'], ...derived('child') } }, // pose: 신나는 춤
+  field_teen: { name: '뿔불꽃', height: 150, scaleRef: 'ext_4', anims: { idle: ['ext_4', 'ext_5'], pose: ['pose_0', 'pose_1'], ...derived('teen') } }, // pose: 불꽃 자랑 (초안)
+  field_adult_care: { name: '화염 드래곤', height: 175, scaleRef: 'ext_6', anims: { idle: ['ext_6', 'ext_7'], ...derived('care') } },
+  field_adult_wild: { name: '불뿜는 용', height: 165, scaleRef: 'ext_8', anims: { idle: ['ext_8', 'wild_1'], ...derived('wild') } },
+  field_adult_rare: { name: '푸른 불꽃룡', height: 175, scaleRef: 'rare_0', anims: { idle: ['rare_0', 'rare_1'], ...derived('rare') } },
 
   // 테마 3~5: 컨셉 시트 (어린이 · 청소년 · 성체 갈래 일부는 색 변이 초안)
   ...sheetSpecies('dino', SHEET_NAMES.dino),

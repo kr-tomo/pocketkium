@@ -21,7 +21,7 @@ import {
 import { simulate } from '../rules/timeSimulation.js';
 import { displayName, petName, GRADES, releasedEntry } from '../rules/legacy.js';
 import { HINT_STATS, statLevel, urgentNeed } from '../rules/hints.js';
-import { STAGE_NAME, stageProgress } from '../rules/evolution.js';
+import { STAGE_NAME } from '../rules/evolution.js';
 import { DIFFICULTY_IDS, DIFFICULTY_COLOR, difficultyName, difficultyLines } from '../rules/difficulty.js';
 import { eggPattern } from '../rules/marks.js';
 import { drawEggPattern } from '../ui/legacyDraw.js';
@@ -263,14 +263,10 @@ export class HomeScene extends Phaser.Scene {
     return c;
   }
 
+  /** 만난 지 며칠째 (첫날이 1일째) */
   progressText(s) {
-    if (s.endingDone) return '엔딩을 봤어요';
-    if (s.ending && !s.ending.seen) return '엔딩 준비됨';
-    // 엔딩까지 남은 날: 지금 단계의 남은 시간 + 뒤 단계 기간
-    const order = ['egg', 'baby', 'child', 'teen', 'adult'];
-    const left = stageProgress(s, now()).left + order.slice(order.indexOf(s.stage) + 1).reduce((a, st) => a + CONFIG.STAGE_MIN[st], 0);
-    const days = Math.ceil(left / 1440);
-    return left <= 0 ? '다음 아침 엔딩' : `엔딩까지 ${days}일`;
+    const days = Math.floor((now() - s.createdAt) / 86400000) + 1;
+    return `만난 지 ${days}일째`;
   }
 
   open(slot) {
